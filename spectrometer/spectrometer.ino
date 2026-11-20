@@ -230,6 +230,37 @@ WiFiServer httpsProbe(443);
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 #endif
 
+// ============================================================
+// REFERENCE-LAMP PRESETS
+// ============================================================
+// Used by the on-screen calibration menu. Kept above every function
+// because the Arduino IDE generates prototypes for the .ino functions
+// at the top of the file - a type declared further down is not visible
+// there ("'LampPreset' does not name a type").
+struct LampPreset {
+    const char *name;
+    const float *lines;
+    int count;
+};
+
+// Hg lines of a fluorescent tube (the 577/579 pair usually merges into
+// one peak - the matcher tolerates that).
+static const float LAMP_FLUORESCENT_NM[] = {405.0f, 436.0f, 546.1f, 577.0f, 579.1f};
+// Hydrogen Balmer lines (discharge tube).
+static const float LAMP_HYDROGEN_NM[]    = {410.2f, 434.0f, 486.1f, 656.3f};
+// Neon sign / spectral tube.
+static const float LAMP_NEON_NM[]        = {585.2f, 588.2f, 594.5f, 614.3f, 640.2f, 650.7f, 667.8f};
+// Cadmium spectral tube.
+static const float LAMP_CADMIUM_NM[]     = {467.8f, 480.0f, 508.6f, 643.8f};
+
+static const LampPreset LAMP_PRESETS[] = {
+    {"Fluorescent", LAMP_FLUORESCENT_NM, 5},
+    {"Hydrogen",    LAMP_HYDROGEN_NM,    4},
+    {"Neon",        LAMP_NEON_NM,        7},
+    {"Cadmium",     LAMP_CADMIUM_NM,     4},
+};
+static const int LAMP_PRESET_COUNT = (int)(sizeof(LAMP_PRESETS) / sizeof(LAMP_PRESETS[0]));
+
 // Timestamp of the last completed spectrum measurement. /record rejects
 // requests when this is stale so a sample can't be saved with old data.
 unsigned long lastSpectrumMs = 0;
@@ -1822,30 +1853,8 @@ void runDarkFrame() {
 // calibration needs the known lines of a reference lamp, so it works from
 // compiled-in presets: tap "Lamp preset" to cycle, then "Calibrate
 // wavelength" to match the detected peaks to that lamp and save the table.
-
-struct LampPreset {
-    const char *name;
-    const float *lines;
-    int count;
-};
-
-// Hg lines of a fluorescent tube (the 577/579 pair usually merges into
-// one peak - the matcher tolerates that).
-static const float LAMP_FLUORESCENT_NM[] = {405.0f, 436.0f, 546.1f, 577.0f, 579.1f};
-// Hydrogen Balmer lines (discharge tube).
-static const float LAMP_HYDROGEN_NM[]    = {410.2f, 434.0f, 486.1f, 656.3f};
-// Neon sign / spectral tube.
-static const float LAMP_NEON_NM[]        = {585.2f, 588.2f, 594.5f, 614.3f, 640.2f, 650.7f, 667.8f};
-// Cadmium spectral tube.
-static const float LAMP_CADMIUM_NM[]     = {467.8f, 480.0f, 508.6f, 643.8f};
-
-static const LampPreset LAMP_PRESETS[] = {
-    {"Fluorescent", LAMP_FLUORESCENT_NM, 5},
-    {"Hydrogen",    LAMP_HYDROGEN_NM,    4},
-    {"Neon",        LAMP_NEON_NM,        7},
-    {"Cadmium",     LAMP_CADMIUM_NM,     4},
-};
-static const int LAMP_PRESET_COUNT = (int)(sizeof(LAMP_PRESETS) / sizeof(LAMP_PRESETS[0]));
+// (LampPreset / LAMP_PRESETS live near the top of the file - see the note
+// there about the Arduino prototype generator.)
 
 bool menuOpen = false;
 int lampPresetIndex = 0;
@@ -1868,8 +1877,10 @@ char menuStatus[72] = "";
 #define LAMP_MIN_SPAN_NM 50.0f
 
 static int matchLampHypothesis(const SpectrumPeak *peaks, int np,
-                               const LampPreset &lamp, float scale, float offset,
+                               int lampIndex, float scale, float offset,
                                float *px, float *nm, float *errorOut) {
+    const LampPreset &lamp = LAMP_PRESETS[lampIndex];
+
     int owner[LAMP_MAX_PEAKS];
     for (int i = 0; i < np && i < LAMP_MAX_PEAKS; i++) owner[i] = -1;
 
@@ -1907,8 +1918,13 @@ static int matchLampHypothesis(const SpectrumPeak *peaks, int np,
 }
 
 // Returns the number of (row, nm) pairs written to px/nm (0 = no match).
-static int matchLampLines(const SpectrumPeak *peaks, int np,
-                          const LampPreset &lamp, float *px, float *nm) {
+// Parameters are limited to built-in types on purpose: the Arduino IDE
+// generates prototypes for these functions at the top of the .ino, where
+// a sketch-local struct (LampPreset) is not visible yet.
+static int matchLampLines(const SpectrumPeak *peaks, int np, int lampIndex,
+                          float *px, float *nm) {
+    const LampPreset &lamp = LAMP_PRESETS[lampIndex];
+
     int bestRows = 0;
     float bestError = 0.0f, bestScale = 0.0f, bestOffset = 0.0f;
 
@@ -1925,7 +1941,7 @@ static int matchLampLines(const SpectrumPeak *peaks, int np,
                     const float offset = peaks[j].pos - scale * lamp.lines[a];
 
                     float error = 0.0f;
-                    const int rows = matchLampHypothesis(peaks, np, lamp, scale,
+                    const int rows = matchLampHypothesis(peaks, np, lampIndex, scale,
                                                          offset, px, nm, &error);
 
                     if (rows > bestRows ||
@@ -1943,7 +1959,7 @@ static int matchLampLines(const SpectrumPeak *peaks, int np,
     if (bestRows < 3 || bestScale <= 0.0f) return 0;
 
     // Re-run the winning hypothesis so px/nm hold its rows.
-    return matchLampHypothesis(peaks, np, lamp, bestScale, bestOffset,
+    return matchLampHypothesis(peaks, np, lampIndex, bestScale, bestOffset,
                                px, nm, nullptr);
 }
 
@@ -1967,7 +1983,7 @@ static bool applyLampCalibration(String &msg) {
     }
 
     float px[CAL_MAX_POINTS], nm[CAL_MAX_POINTS];
-    const int n = matchLampLines(peaks, np, lamp, px, nm);
+    const int n = matchLampLines(peaks, np, lampPresetIndex, px, nm);
     if (n < 3) {
         char buf[64];
         snprintf(buf, sizeof(buf), "%s: matched %d row(s), need 3", lamp.name, n);
