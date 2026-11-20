@@ -165,6 +165,10 @@ esp_camera_fb_get() [RGB565 VGA 640x480]
 
 Axis detection (`spectrum_processing.h`):
 
+`fitSpectrumAxisProjection()` ทำ per-row background removal + normalize 0–255 เฉพาะ row ที่มีแถบ
+(row ที่ mx < `AXIS_PEAK_FRACTION`×frame peak หรือ span < `AXIS_MIN_BRIGHT`/2 จะถูก zero)
+เพื่อให้ปลายน้ำเงินที่จางกว่าออกเสียงเท่าปลายแดงตอน stack row; ถ้าล้มเหลวจึง fallback ไป walk fit
+
 | Macro | ค่า | ความหมาย |
 |---|---|---|
 | `AXIS_AUTO_DETECT` | **0** | 0 = เส้นขยับเฉพาะตอนสั่ง calibrate (ตั้งใน `spectrometer.ino`) |
@@ -407,3 +411,4 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 | `1bd1f8c` | runtime N-point wavelength calibration (peak finder, web panel, NVS `cal`) |
 | `cd02134` | เมนู calibrate บนจอ (ปุ่ม MENU + preset หลอด reference + matcher แบบ affine RANSAC, BOOT/serial `m` navigate) |
 | `1861044` | fix Arduino auto-prototype: ย้าย `LampPreset`/`LAMP_PRESETS` ขึ้นบนสุด และส่ง `lampIndex` แทน reference |
+| `7b50255` | fix projection axis fit: เติม pass คำนวณ brightness/globalPeak กลับมา + per-row normalize (row ที่ไม่มีแถบเป็น 0) |
