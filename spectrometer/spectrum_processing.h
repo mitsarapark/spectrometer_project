@@ -451,6 +451,27 @@ static bool fitSpectrumAxisProjection(camera_fb_t *fb, float &outA, float &outB)
     }
     if (globalPeak < AXIS_MIN_BRIGHT) { free(L); return false; }
 
+    // Per-row background removal + normalisation so every row votes with
+    // the same weight: the dim blue end of the band is no longer outvoted
+    // by the bright green/red part when the rows are stacked. Rows without
+    // a band are zeroed instead of adding their background to the profile.
+    const int rowPeakMin = (int)((float)globalPeak * AXIS_PEAK_FRACTION);
+    for (int r = 0; r < rows; r++) {
+        uint8_t *row = L + (size_t)r * FRAME_WIDTH;
+        int mn = 255, mx = 0;
+        for (int x = 0; x < FRAME_WIDTH; x++) {
+            if (row[x] < mn) mn = row[x];
+            if (row[x] > mx) mx = row[x];
+        }
+        const int span = mx - mn;
+        if (mx < rowPeakMin || span < AXIS_MIN_BRIGHT / 2) {
+            for (int x = 0; x < FRAME_WIDTH; x++) row[x] = 0;   // no band on this row
+            continue;
+        }
+        for (int x = 0; x < FRAME_WIDTH; x++)
+            row[x] = (uint8_t)(((int)row[x] - mn) * 255 / span);
+    }
+
     float bestA = 0.0f, bestScore = -1.0f;
     for (float a = -AXIS_MAX_SLOPE; a <= AXIS_MAX_SLOPE + 1e-6f; a += 0.01f) {
         float sc = projectionProfile(L, rows, a, prof);
