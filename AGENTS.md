@@ -336,6 +336,10 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 - **Touch**: แก้เป็น bus **8/7 + BSP** แล้ว (เดิม 21/22 ผิด) — ถ้ายังไม่ขึ้นให้ดู log `Touch 0x3B:` ตอนบูต และ fallback ไป BOOT
 - **ปุ่มจริงยังไม่ผูก**: BOOT อาจเสีย, ต้องตั้ง `DARKFRAME_BUTTON_PIN`/`CAL_BUTTON_PIN` ให้ตรง
 - **Stack**: ห้าม array ใหญ่ (~2 KB+) บน stack ของ loop task; ใช้ `static` (เคย crash canary)
+- **Arduino auto-prototype**: IDE สร้าง prototype ของทุกฟังก์ชันใน `.ino` ไว้บนไฟล์ (ก่อนตัวแปร global)
+  → ถ้า signature ใช้ `struct`/`class` ที่ประกาศกลางไฟล์จะได้ `'X' does not name a type`
+  แม้ประกาศก่อนฟังก์ชันแล้วก็ตาม. ทางแก้: ประกาศ type ไว้บนสุดก่อนทุกฟังก์ชัน **และ/หรือ** เลี่ยงใช้ type นั้นใน
+  signature (ส่ง index/pointer แทน) — เคสนี้คือ `matchLampLines(..., int lampIndex, ...)`
 - ค่า fallback ของ wavelength ยังเป็น 380–700 แบบ uncalibrated; ใช้หน้า **Wavelength calibration** วัดเส้นจริง (เช่น 405/546 nm) แล้วบันทึก — ไม่ต้อง reflash
 - Calibration points ต้องอยู่ใน `SPEC_NM_MIN..SPEC_NM_MAX` (380–700) และเรียง px/nm ขึ้น; ถ้าต้องใช้ UV (<380) ต้องขยาย macro ก่อน
 - เรียงลำดับ row (blue→red) ให้ถูกก่อน calibrate ไม่งั้นจุดจะถูก reject เพราะ nm เรียงกลับด้าน
@@ -402,3 +406,4 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 | `0ab187e` | equal-weight combine, runtime row order (auto/flip/NVS), max-channel axis brightness, saturation 0 |
 | `1bd1f8c` | runtime N-point wavelength calibration (peak finder, web panel, NVS `cal`) |
 | `cd02134` | เมนู calibrate บนจอ (ปุ่ม MENU + preset หลอด reference + matcher แบบ affine RANSAC, BOOT/serial `m` navigate) |
+| `1861044` | fix Arduino auto-prototype: ย้าย `LampPreset`/`LAMP_PRESETS` ขึ้นบนสุด และส่ง `lampIndex` แทน reference |
