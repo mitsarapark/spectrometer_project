@@ -428,3 +428,4 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 | `cd02134` | เมนู calibrate บนจอ (ปุ่ม MENU + preset หลอด reference + matcher แบบ affine RANSAC, BOOT/serial `m` navigate) |
 | `1861044` | fix Arduino auto-prototype: ย้าย `LampPreset`/`LAMP_PRESETS` ขึ้นบนสุด และส่ง `lampIndex` แทน reference |
 | `7b50255` | fix projection axis fit: เติม pass คำนวณ brightness/globalPeak กลับมา + per-row normalize (row ที่ไม่มีแถบเป็น 0) |
+| `650f10b` | เลือก peak ง่ายขึ้น: `/cal/lamps` + `/cal/match` (auto match จาก preset + residual/weak), คลิก/←→ บนกราฟ + overlay marker, `findSpectrumPeaksEx()` + sensitivity 4 ระดับ |
