@@ -1,6 +1,6 @@
 # PROJECT STATUS — ESP32-S3 Spectrometer
 
-อัปเดตล่าสุด: 2026-11-17
+อัปเดตล่าสุด: 2026-11-21
 
 ## 1. ภาพรวม
 
@@ -47,8 +47,10 @@ Camera (RGB565 VGA 640x480)
 - [x] กราฟ intensity vs wavelength (nm) บน LCD + color bar + peak/max/FPS
 - [x] WiFi AP (`ITIM-project`) + WebServer
 - [x] หน้าเว็บแสดงกราฟ + ภาพกล้อง + เส้น/แถบแนวตั้งบอกคอลัมน์ที่วัด
+- [x] กราฟเว็บมี overlay ของ calibration: เส้นประต่อ peak (เขียว = กำหนดเส้นแล้ว, เทา = ยังไม่กำหนด, เหลือง = ที่เลือก), สามเหลี่ยมสีเขียวที่จุด cal ที่บันทึกไว้, tooltip row/nm/intensity
 - [x] 2-point wavelength calibration (`CAL_PIXEL_*`, `CAL_NM_*`) เป็น fallback
 - [x] Runtime N-point wavelength calibration: หา peak อัตโนมัติ/กรอกจุดเอง (px→nm) แล้ว fit piecewise-linear ผ่านทุกจุด สูงสุด 8 จุด + NVS
+- [x] หน้าเว็บ Wavelength calibration แบบใหม่: เลือกหลอด preset → **Auto match** (matcher affine RANSAC ตัวเดียวกับเมนูบนจอ) แสดง preview + RMS + เส้นที่ missed + ป้าย weak, หรือ **Find peaks** แล้วคลิก peak บนกราฟ / ←→ แล้วเลือกเส้นจาก dropdown; มี sensitivity 4 ระดับ (`/cal/peaks?thr=&prom=&minsep=`)
 - [x] เก็บ dataset CSV ลง flash (LittleFS หรือ FFat ตาม partition) ผ่านเว็บ + ดาวน์โหลด/ล้าง
 - [x] PLSR training pipeline (`ml/`) + data augmentation + export header
 - [x] On-device inference (dot product) + แสดงผลบน LCD และเว็บ
@@ -146,6 +148,7 @@ python train_plsr.py --csv dataset.csv --unit "%"
 - **ปุ่มกายภาพยังไม่ผูกครบ**: `DARKFRAME_BUTTON_PIN = 0` (BOOT) และ `CAL_BUTTON_PIN = -1`; ต้องตั้งเมื่อรู้ GPIO จริง
 - ใช้ `/calibrate` หรือ serial `c` แทนปุ่ม calibrate ได้
 - Wavelength calibration จากเมนูบนจอ (preset หลอด) ต้องมีเส้นหลอดจริง ≥3 เส้นและกระจาย ≥50 nm ไม่งั้นจะปฏิเสธและคงค่าเดิม; ชุดที่บรรจุไว้คือ Fluorescent, Hydrogen, Neon, Cadmium — หลอดอื่นต้องใช้หน้าเว็บ (`/cal/set`) หรือเพิ่ม preset ในโค้ด
+- Auto match บนเว็บเป็น **ข้อเสนอ** ไม่บันทึกเอง: matcher ยอมรับ hypothesis ที่บีบสเปกตรัมได้ (tolerance เป็น row) จึงอาจจับหลอดผิดได้ 3 จุด — ดู `Weak match` / `matched x/y` / `missing` และ marker บนกราฟก่อนกด Apply
 - `/capture` ดึงเฟรมใหม่แยกจาก loop → บางรอบ measurement frame ถูกใช้ไป
 - อัตราเฟรมจำกัดจาก canvas flush + JPEG conversion
 - ยังไม่ init PMU (AXP2101); บาง revision อาจต้องทำก่อนใช้กล้อง
@@ -160,7 +163,7 @@ python train_plsr.py --csv dataset.csv --unit "%"
 
 ## 9. Roadmap
 
-1. **Calibration จริง** — วัด peak 405/546 nm แล้วกรอกผ่านหน้า Wavelength calibration (NVS, ไม่ต้อง reflash), ตรวจกับหลอดอื่น
+1. **Calibration จริง** — เลือกหลอด preset แล้วกด **Auto match** (หรือ Find peaks + คลิก peak) แล้ว Apply (NVS, ไม่ต้อง reflash), ตรวจกับหลอดอื่น
 2. **ปรับ exposure/gain จากเว็บ** — ลดรอบ reflash ตอน tune
 3. **Dataset management** — เพิ่มการดูรายการ sample / ลบทีละแถว
 4. **โมเดลทางเลือก** — ถ้าความสัมพันธ์ไม่เป็นเชิงเส้น เปลี่ยนเป็น MLP (interface เดิม)

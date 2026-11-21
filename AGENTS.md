@@ -55,7 +55,8 @@
 spectrometer/                 <-- sketch หลัก (ชื่อโฟลเดอร์ต้องตรงกับ .ino)
   spectrometer.ino            setup/loop, camera, WiFi/WebServer/HTML, ปุ่ม, pipeline
   spectrum_processing.h       axis detection, extraction, dark frame, averaging,
-                              combine, calibration (pixelToNm), wavelengthToRGB
+                              combine, calibration (pixelToNm), peak finder
+                              (findSpectrumPeaks/Ex), wavelengthToRGB
   display.h                   วาดกราฟ/แกน/color bar/ข้อมูล/ปุ่ม MENU+PREDICT/
                               หน้าจอเมนู calibrate/ป็อปอัปผล
   dataset.h                   CSV ลง LittleFS หรือ FFat + นับ sample + clear
@@ -193,8 +194,14 @@ Axis detection (`spectrum_processing.h`):
 
 **Wavelength calibration**: ถ้ามีจุด calibrate ≥2 จุดใน NVS (`cal`) `pixelToNm()` จะใช้ piecewise-linear
 ผ่านจุดที่วัด (ไม่ใช่ 2-point เดิม) ทำให้ dispersion ที่ไม่เป็นเชิงเส้นตรงขึ้น; ถ้าไม่มีจะ fallback ไป `CAL_*`
-- `/cal/peaks` หา peak จาก `spectrumCombined` (sub-pixel, prominence, แยกกันอย่างน้อย ~5 row)
-- `/cal/set?points=<px>:<nm>,...` บันทึก 2-8 จุด (px/nma ต้องเพิ่มขึ้น และอยู่ใน `SPEC_NM_MIN..SPEC_NM_MAX`)
+- หน้าเว็บมี 2 ทาง: **Auto match** (เลือกหลอด → matcher ตัวเดียวกับเมนูบนจอ → preview + residual, ยังไม่บันทึก)
+  และ **Find peaks** แล้วคลิก peak บนกราฟ / กด ←→ เลือก แล้วกำหนดเส้นหลอดจาก dropdown
+- `/cal/peaks?thr=&prom=&minsep=&max=` รับค่า sensitivity จาก UI (fraction ของ max และระยะห่างเป็น row)
+- `/cal/peaks` หา peak จาก `spectrumCombined` (sub-pixel, prominence, แยกกันอย่างน้อยตาม `minsep` row)
+- `/cal/match?lamp=N` ใช้ `findSpectrumPeaksEx()` + `matchLampLines()` แล้วคืน `points`,`matched/of`,
+  `residualRows`,`spanNm`,`rowsPerNm`,`missing`,`weak`+`note` (เตือนเมื่อจับได้ <60% ของเส้น, span สั้น,
+  หรือ dispersion ห่างจากตารางที่เก็บไว้เกิน 2 เท่า) — **ไม่บันทึก** จนกว่าจะกด Apply (`/cal/set`)
+- `/cal/set?points=<px>:<nm>,...` บันทึก 2-8 จุด (px/nm ต้องเพิ่มขึ้น และอยู่ใน `SPEC_NM_MIN..SPEC_NM_MAX`)
 - `/cal/reset` ล้างกลับไปใช้ 2-point fallback
 - `/spectrum/flip` / serial `i` จะ **mirror ตาราง cal** ตามลำดับ row และบันทึกทั้ง axis+cal พร้อมกัน
 - ลำดับ row ต้องเป็นน้ำเงิน→แดงก่อน calibrate ไม่งั้นจุดจะเรียง nm จากมากไปน้อยและถูก reject
@@ -236,7 +243,9 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | `/spectrum/flip` | สลับลำดับ row (blue↔red) + lock + NVS |
 | `/spectrum/orient` | auto-detect ปลายน้ำเงินจากเฟรมปัจจุบัน + lock + NVS |
 | `/cal` | `{"count","active","nmStart","nmEnd","points":[[px,nm],...]}` |
-| `/cal/peaks` | peak ที่ตรวจได้: `px`, `nm` (ตาม cal ปัจจุบัน), `val`, `prom` |
+| `/cal/peaks` | peak ที่ตรวจได้: `px`, `nm` (ตาม cal ปัจจุบัน), `val`, `prom`; รับ `thr`,`prom`,`minsep`,`max` (clamp ฝั่ง firmware) และ echo ค่าที่ใช้จริงกลับมา |
+| `/cal/lamps` | รายการ preset หลอด: `{"lamps":[{"name","lines":[nm,...]},...]}` (มาจาก `LAMP_PRESETS`) |
+| `/cal/match?lamp=N` | ข้อเสนอ calibration จากหลอด preset (ไม่บันทึก): `points`, `matched/of`, `residualRows`, `spanNm`, `rowsPerNm`, `missing`, `weak`+`note` |
 | `/cal/set?points=<px>:<nm>,...` | บันทึก 2-8 จุด (ต้องเรียง px/nm ขึ้น และอยู่ใน 380-700) |
 | `/cal/reset` | ล้าง calibration กลับไปใช้ `CAL_*` |
 | `/ping` | `pong` (ทดสอบเร็ว) |
@@ -327,7 +336,7 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 | ค่า intensity ต่ำ | ตรวจ `a`,`b` ว่าตรงแนว, tune exposure |
 | ปลายน้ำเงินต่ำผิดปกติ/อยู่ผิดข้าง | `/data` (`invert`,`orientKnown`,`combine`), กด **Auto detect order** หรือ **Flip spectrum**; หลอดไฟต้องมีทั้งปลายแดงและน้ำเงิน |
 | สเปกตรัมกลับด้าน (แดงซ้าย) | `/spectrum/flip` หรือ serial `i`; ค่าเก็บใน NVS |
-| peak nm ไม่ตรงกับหลอด reference | หน้า **Wavelength calibration** → Find peaks → กรอก nm จริง → Apply; ตรวจ `/data` (`calCount`,`nmStart/End`); serial `w` พิมพ์ peak ทั้งหมด |
+| peak nm ไม่ตรงกับหลอด reference | หน้า **Wavelength calibration** → ถ้าหลอดอยู่ใน preset ให้กด **Auto match** (ดู `matched/of`, `RMS`, ป้าย "Weak match"); ถ้าไม่ใช่ ใช้ Find peaks → คลิก peak บนกราฟ (หรือ ←/→) → เลือกเส้น; ตรวจ `/data` (`calCount`,`nmStart/End`); serial `w` พิมพ์ peak ทั้งหมด |
 | เปิดเว็บไม่ได้แต่ต้อง calibrate | กด **MENU** บนจอ (หรือ serial `m`) แล้วเลือกรายการ — BOOT สั้นเลื่อน, ค้างรัน; ดู `menuStatus` บนจอและ log `Lamp cal (...)` |
 
 เครื่องมือทดสอบ offline (ไม่ต้องมี ESP32): compile `spectrum_processing.h` ด้วย g++ + stub
@@ -350,6 +359,13 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 - Auto row order ต้องมีทั้งปลายแดง/น้ำเงิน; แหล่ง monochromatic จะคงค่าเดิม (`orientKnown=false`)
 - เมนูบนจอ (preset หลอด) ต้องมีเส้นของหลอดนั้น ≥3 เส้นและ span ≥50 nm; ถ้าไม่ผ่านจะขึ้นข้อความและคงตารางเดิม
   หลอดนอก preset (เช่น Na) ต้องใช้หน้าเว็บ `/cal/set` หรือเพิ่ม preset ใน `LAMP_PRESETS`
+- `/cal/match` เป็นข้อเสนอ (advisory) เท่านั้น: matcher ยอมรับ hypothesis ที่ "บีบ" สเปกตรัมได้ เพราะ tolerance
+  เป็น row → เคสหลอดผิด (เช่นเอา Neon ไปจับเส้น Hg) อาจได้ 3 จุดที่ residual ต่ำ; ดู `weak`+`note`
+  (matched <60%, span สั้น, หรือ dispersion ต่างจากตารางเดิมเกิน 2 เท่า) และตรวจ marker บนกราฟก่อน Apply
+- peak finder มี 2 ระดับ: `findSpectrumPeaks()` (ค่า default เดิม 6%/2%/5 row — ใช้โดยเมนูบนจอ) และ
+  `findSpectrumPeaksEx()` ที่รับ threshold/prominence/minSep จากเว็บ (preset: Weak lines/Normal/Sensitive/Very sensitive)
+- คลิกบนกราฟ = snap ไป peak ที่ตรวจได้ภายใน ±12 row; ถ้าไม่มี peak ใกล้จะ snap ไป local max ของกราฟ 160 bin
+  (ความละเอียด ~3 row) แล้วเพิ่มเป็นจุดที่กำหนดเส้นเองได้ — จุดที่เพิ่มแบบนี้ `prom=0`
 - เปิดเมนูต้องมี touch หรือ serial `m`; ถ้า BOOT เสียและ touch ไม่เจอ จะสั่ง calibrate ได้ทางเว็บ/serial เท่านั้น
 - ช่อง B ของกล้องอาจตอบสนองต่ำกว่า G จริง; ถ้าปลายน้ำเงินยังอ่อนเทียบ white reference ให้วัดแล้วตั้ง `COMBINE_GAIN_B` (แล้วเทรนใหม่)
 - saturation ถูกตั้งเป็น 0 เพื่อไม่ให้ ISP ผสม R/G/B; อย่าลดติดลบอีก

@@ -1040,11 +1040,20 @@ struct SpectrumPeak {
 };
 
 // Finds strong local maxima and returns them left-to-right. A peak must
-// be above 6 % of the frame maximum, be at least 2 % more prominent
-// than the surrounding valleys, and be separated from stronger peaks by
-// a few rows so noisy shoulders do not produce duplicates.
-int findSpectrumPeaks(const float *spec, int len, SpectrumPeak *out, int maxPeaks) {
+// be above `minValFrac` of the frame maximum, be at least `promFrac` of
+// the frame maximum more prominent than the surrounding valleys, and be
+// separated from stronger peaks by `minSepRows` rows so noisy shoulders
+// do not produce duplicates. The defaults below reproduce the original
+// behaviour used by the on-screen lamp calibration.
+int findSpectrumPeaksEx(const float *spec, int len, SpectrumPeak *out, int maxPeaks,
+                        float minValFrac, float promFrac, int minSepRows) {
     if (spec == nullptr || out == nullptr || len < 5 || maxPeaks <= 0) return 0;
+
+    if (minValFrac < 0.002f) minValFrac = 0.002f;
+    if (minValFrac > 0.80f) minValFrac = 0.80f;
+    if (promFrac < 0.001f) promFrac = 0.001f;
+    if (promFrac > 0.80f) promFrac = 0.80f;
+    if (minSepRows < 1) minSepRows = 1;
 
     float maxVal = 0.0f;
     for (int i = 0; i < len; i++) if (spec[i] > maxVal) maxVal = spec[i];
@@ -1052,7 +1061,8 @@ int findSpectrumPeaks(const float *spec, int len, SpectrumPeak *out, int maxPeak
 
     static SpectrumPeak cand[64];
     int nc = 0;
-    const float minVal = maxVal * 0.06f;
+    const float minVal = maxVal * minValFrac;
+    const float minProm = maxVal * promFrac;
 
     for (int i = 1; i < len - 1 && nc < 64; i++) {
         if (spec[i] < minVal) continue;
@@ -1073,7 +1083,7 @@ int findSpectrumPeaks(const float *spec, int len, SpectrumPeak *out, int maxPeak
         }
         const float base = (leftMin > rightMin) ? leftMin : rightMin;
         const float prom = spec[i] - base;
-        if (prom < maxVal * 0.02f) continue;
+        if (prom < minProm) continue;
 
         cand[nc].pos = (float)i;
         cand[nc].value = spec[i];
@@ -1091,7 +1101,7 @@ int findSpectrumPeaks(const float *spec, int len, SpectrumPeak *out, int maxPeak
         }
     }
 
-    const int minSep = (len / 96 > 3) ? (len / 96) : 3;
+    const int minSep = minSepRows;
     int count = 0;
     for (int i = 0; i < nc && count < maxPeaks; i++) {
         bool close = false;
@@ -1124,6 +1134,13 @@ int findSpectrumPeaks(const float *spec, int len, SpectrumPeak *out, int maxPeak
         }
     }
     return count;
+}
+
+// Default sensitivity: >6 % of max, >2 % prominence, ~5 rows apart (480 px
+// sensor). The web page asks for stronger/weaker settings explicitly.
+int findSpectrumPeaks(const float *spec, int len, SpectrumPeak *out, int maxPeaks) {
+    const int minSep = (len / 96 > 3) ? (len / 96) : 3;
+    return findSpectrumPeaksEx(spec, len, out, maxPeaks, 0.06f, 0.02f, minSep);
 }
 
 // ---------------- Wavelength -> approximate visible color ----------------

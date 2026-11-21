@@ -19,8 +19,15 @@
   extrapolate จาก segment หัว/ท้าย, clamp ใน `SPEC_NM_MIN..SPEC_NM_MAX`)
 - เก็บใน NVS namespace `cal` (`n`, `px0..7`, `nm0..7`) → reboot แล้วยังอยู่ ไม่ต้อง reflash
 - หน้าเว็บ **Wavelength calibration**:
-  - **Find peaks** → `/cal/peaks` หา peak sub-pixel จาก `spectrumCombined` (prominence + min separation)
-  - กรอก nm จริงตรงช่องของแต่ละเส้น (เว้นว่างได้) → **Apply calibration** → `/cal/set`
+  - **Auto match** (แนะนำ) → เลือกหลอดจาก dropdown → `/cal/match?lamp=N` ใช้ `findSpectrumPeaksEx()` +
+    `matchLampLines()` ตัวเดียวกับเมนูบนจอ แล้วแสดง preview: `matched/of`, RMS (row), span, เส้นที่ missed,
+    ป้าย **Weak match** (จับได้ <60%, span สั้น, หรือ dispersion ต่างจากตารางเดิมเกิน 2 เท่า) — **ยังไม่บันทึก**
+  - **Find peaks** → `/cal/peaks?thr=&prom=&minsep=` (sensitivity 4 ระดับ: Weak lines/Normal/Sensitive/Very sensitive)
+  - คลิก peak บนกราฟ (snap ±12 row, ไม่งั้น snap ไป local max ของ 160 bin) หรือกด ←/→ เลือก แล้วกำหนดเส้นหลอด
+    จาก dropdown ต่อแถว (เส้นที่ใช้แล้วจะถูก disable) + checkbox เปิด/ปิดแต่ละจุด
+  - overlay บนกราฟ: เส้นประต่อ peak (เขียว=กำหนดแล้ว, เทา=ยังไม่กำหนด, เหลือง=ที่เลือก), สามเหลี่ยมเขียว=จุดที่บันทึกแล้ว,
+    tooltip row/nm/intensity; hover/คลิกใช้กรอบกราฟจริง (`plotBox`) จึงตรงแม้ canvas ถูก scale
+  - **Apply calibration** → `/cal/set` (merge จุดเดิมใน flash ที่ preview ไม่ได้ покрыไว้ เช่นเส้นที่เพิ่มเอง; สูงสุด 8 จุด)
   - **Manual** row (px) + known nm → **Add point** สำหรับเส้นที่หา peak ไม่เจอ
   - **Reset to default** → `/cal/reset` กลับไปใช้ `CAL_*`
 - `/data` ส่ง `specLen`, `nmMin/Max`, `calCount`, `calActive`, `calPoints` → กราฟเว็บใช้ mapping เดียวกับ firmware
@@ -39,11 +46,14 @@
 1. ตรวจลำดับ row ก่อน: `/data` ต้อง `orientKnown=true` และกราฟวิ่งน้ำเงิน (ซ้าย) → แดง (ขวา)
    ถ้าไม่ กด **Auto detect order** / **Flip spectrum**
 2. โฟกัสหลอด reference ให้แถบสเปกตรัมคม (ปิด ambient light)
-3. เปิดหน้าเว็บ → **Find peaks** → เทียบจำนวน/ตำแหน่ง peak กับสเปกตรัมของหลอดนั้น
-4. กรอก nm ที่รู้ค่าลงช่องของ peak ที่ตรงกัน (อย่างน้อย 2 จุด; 3+ จุดดีกว่า) แล้ว **Apply calibration**
+3. เปิดหน้าเว็บ → เลือกหลอดใน dropdown → **Auto match** → เทียบ marker บนกราฟกับสเปกตรัมจริง
+   (ถ้าขึ้น Weak match หรือจับคู่ผิด ให้เปลี่ยน sensitivity แล้ว Find peaks + คลิกเลือกเอง)
+4. ตรวจ preview: จำนวนจุด (≥2, แนะนำ 3+), RMS ต่ำ, เส้นที่ missed สมเหตุสมผล แล้ว **Apply calibration**
 5. ตรวจซ้ำ: `/data` (`calCount`, `nmStart/End`) และ serial `w`; ลองส่องหลอดอีกชนิดเทียบตำแหน่ง peak
 
 **ข้อจำกัด**
+- `/cal/match` เป็นข้อเสนอเท่านั้น: matcher ยอมรับ hypothesis ที่บีบสเปกตรัมได้ (tolerance เป็น row) จึงอาจจับผิดหลอดได้
+  3 จุดที่ residual ต่ำ — ต้องดู `weak`, `matched/of`, `missing` และ marker บนกราฟก่อนกด Apply
 - จุด calibration ต้องอยู่ใน 380–700 nm และต้องเพิ่มขึ้นทั้ง px และ nm; ถ้าต้องใช้ UV (เช่น 365 nm) ต้องขยาย `SPEC_NM_MIN` ก่อน
 - calibration อย่างเดียวไม่ต้องเก็บ dataset / เทรนโมเดลใหม่ เพราะ feature ยังเป็น pixel index เดิม (เปลี่ยนแค่หัวตาราง nm)
   แต่ถ้าเปลี่ยน exposure/gain/combine/axis ต้องเก็บใหม่ตามปกติ

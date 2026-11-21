@@ -261,6 +261,12 @@ static const LampPreset LAMP_PRESETS[] = {
 };
 static const int LAMP_PRESET_COUNT = (int)(sizeof(LAMP_PRESETS) / sizeof(LAMP_PRESETS[0]));
 
+// Lamp matcher tuning (also used by the web preview to flag weak matches).
+#define LAMP_TOL_ROWS    4.0f
+#define LAMP_MERGE_NM    3.5f
+#define LAMP_MAX_PEAKS   16
+#define LAMP_MIN_SPAN_NM 50.0f
+
 // Timestamp of the last completed spectrum measurement. /record rejects
 // requests when this is stale so a sample can't be saved with old data.
 unsigned long lastSpectrumMs = 0;
@@ -303,6 +309,14 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
 .row input { background: #0a0a0f; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 6px 8px; width: 110px; }
 .row button { background: #1c3b52; color: #bde8ff; border: 1px solid #2f6b93; border-radius: 4px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
 .row button:hover { background: #265172; }
+.row select { background: #0a0a0f; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 6px 8px; font-size: 13px; }
+#peakTable { margin-top: 10px; }
+#peakTable .prow { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-bottom: 1px solid #1d2b36; font-size: 12px; cursor: pointer; }
+#peakTable .prow:hover { background: #101d26; }
+#peakTable .prow.sel { background: #143246; }
+#peakTable .plabel { min-width: 250px; color: #cfe6f5; }
+#peakTable select { background: #0a0a0f; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 4px 6px; font-size: 12px; }
+#peakTable .stag { color: #00c070; font-size: 11px; }
 </style>
 </head>
 <body>
@@ -366,18 +380,31 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
   <h3>Wavelength calibration</h3>
   <div class="status" id="calStatus">Calibration: --</div>
   <div class="row">
-    <button id="findPeaksBtn">Find peaks</button>
-    <button id="applyCalBtn">Apply calibration</button>
-    <button id="calResetBtn">Reset to default</button>
+    <label>Lamp</label>
+    <select id="lampSel"></select>
+    <button id="autoMatchBtn">Auto match</button>
   </div>
+  <div class="row" style="margin-top:8px">
+    <label>Sensitivity</label>
+    <select id="sensSel">
+      <option value="12,5,8">Weak lines</option>
+      <option value="6,2,5" selected>Normal</option>
+      <option value="3,1,3">Sensitive</option>
+      <option value="1.5,0.5,2">Very sensitive</option>
+    </select>
+    <button id="findPeaksBtn">Find peaks</button>
+    <button id="calResetBtn">Reset to default</button>
+    <button id="applyCalBtn">Apply calibration</button>
+  </div>
+  <div id="peakTable"></div>
   <div class="row" style="margin-top:8px">
     <label>Manual</label>
     <input id="calPxInput" type="number" step="0.1" placeholder="row (px)" style="width:110px">
     <input id="calNmInput" type="number" step="0.1" placeholder="known nm" style="width:110px">
     <button id="calAddBtn">Add point</button>
   </div>
-  <div id="peakList"></div>
-  <div class="status" id="calMsg">Fix the blue/red order first, then turn on a lamp with known lines. Press Find peaks, type the known wavelength next to at least two peaks (or add a row manually), then Apply. Points must increase left to right; they are stored in flash.</div>
+  <div class="status" id="selInfo">Click the graph to pick a peak; ←/→ steps between peaks.</div>
+  <div class="status" id="calMsg">Pick the reference lamp, press Auto match, check the preview, then Apply. Fallback: Find peaks, then click a peak in the graph and choose its line from the dropdown. Points must increase left to right; they are stored in flash.</div>
 </div>
 <div class="cam-box" style="margin-top:20px">
   <h3>ðŸ§ª Dataset</h3>
@@ -404,6 +431,15 @@ let calPoints = [];
 let specLen = 480;
 let nmLo = 380, nmHi = 700;
 let curNmStart = 380, curNmEnd = 700;
+
+// ---- Calibration peak picking state ----
+let lampList = [];          // [{name, lines:[nm,...]}] from /cal/lamps
+let detectedPeaks = [];     // [{px, nm, val, prom, use, line}]
+let selPeak = -1;           // highlighted peak (-1 = none)
+let hoverRow = -1;          // cursor row for the tooltip (-1 = off graph)
+let lastSpec = null;        // last /data spectrum (for snapping / values)
+let lastScale = 1;
+let plotBox = { left: 45, right: 630, top: 10, bottom: 270 };
 
 function pixelToNmJs(px) {
     let nm;
@@ -462,6 +498,7 @@ function drawSpectrum(data, scale, nmStart, nmEnd) {
     const W = canvas.width, H = canvas.height;
     const left = 45, right = W - 10, top = 10, bottom = H - 30;
     const gw = right - left, gh = bottom - top;
+    plotBox = { left: left, right: right, top: top, bottom: bottom };
 
     ctx.fillStyle = '#000';
     ctx.fillRect(0,0,W,H);
@@ -513,6 +550,72 @@ function drawSpectrum(data, scale, nmStart, nmEnd) {
         }
         prevX=x; prevY=y;
     }
+
+    // ---- Calibration overlay -------------------------------------------
+    // Detected peaks: dashed marker + number. Green = a reference line is
+    // assigned, grey = still unassigned, yellow = selected (click / arrows).
+    for (let i = 0; i < detectedPeaks.length; i++) {
+        const p = detectedPeaks[i];
+        if (p.px < 0 || p.px > specLen - 1) continue;
+        const x = left + (p.px / (specLen - 1)) * gw;
+        const isSel = (i === selPeak);
+        const col = isSel ? '#ffdd00' : (p.line !== null ? '#00c070' : '#3f5566');
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = isSel ? 2 : 1;
+        ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = col;
+        ctx.font = '10px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(i + 1), x, top + 10);
+    }
+
+    // Already stored calibration points: green triangles on the x-axis.
+    ctx.fillStyle = '#00ff88';
+    calPoints.forEach(function (cp) {
+        const x = left + (cp[0] / (specLen - 1)) * gw;
+        ctx.beginPath();
+        ctx.moveTo(x, bottom + 1);
+        ctx.lineTo(x - 4, bottom + 8);
+        ctx.lineTo(x + 4, bottom + 8);
+        ctx.closePath();
+        ctx.fill();
+    });
+
+    // Hover cursor + tooltip (row / nm / intensity of the nearest peak).
+    if (hoverRow >= 0) {
+        const hx = left + (hoverRow / (specLen - 1)) * gw;
+        let near = -1, bestD = 12;
+        for (let i = 0; i < detectedPeaks.length; i++) {
+            const d = Math.abs(detectedPeaks[i].px - hoverRow);
+            if (d < bestD) { bestD = d; near = i; }
+        }
+        ctx.setLineDash([2, 4]);
+        ctx.strokeStyle = '#667788';
+        ctx.beginPath(); ctx.moveTo(hx, top); ctx.lineTo(hx, bottom); ctx.stroke();
+        ctx.setLineDash([]);
+
+        let txt = 'row ' + hoverRow.toFixed(1) + '  ' +
+                  pixelToNmJs(hoverRow).toFixed(1) + ' nm';
+        if (near >= 0) {
+            const p = detectedPeaks[near];
+            txt = '#' + (near + 1) + '  row ' + p.px.toFixed(1) + '  ' +
+                  pixelToNmJs(p.px).toFixed(1) + ' nm  I ' + p.val.toFixed(0) +
+                  (p.prom > 0 ? '  prom ' + p.prom.toFixed(1) : '');
+        }
+        ctx.font = '11px Arial';
+        const tw = ctx.measureText(txt).width + 10;
+        let bx = hx + 8;
+        if (bx + tw > right) bx = hx - tw - 8;
+        ctx.fillStyle = 'rgba(10,20,28,0.92)';
+        ctx.fillRect(bx, top + 2, tw, 18);
+        ctx.strokeStyle = '#2f6b93';
+        ctx.strokeRect(bx, top + 2, tw, 18);
+        ctx.fillStyle = '#cfe6f5';
+        ctx.textAlign = 'left';
+        ctx.fillText(txt, bx + 5, top + 15);
+    }
 }
 
 async function update() {
@@ -552,6 +655,8 @@ async function update() {
         calPoints = j.calPoints || [];
         curNmStart = j.nmStart;
         curNmEnd = j.nmEnd;
+        lastSpec = j.spectrum;
+        lastScale = j.scale;
         drawSpectrum(j.spectrum, j.scale, j.nmStart, j.nmEnd);
     }catch(e){
         document.getElementById('conn').textContent='Disconnected';
@@ -636,6 +741,12 @@ async function spectrumCmd(url, label) {
                ' | combine: ' + j.combine)
             : ('Order detect failed: ' + (j.err || 'no colour info'));
         el.style.color = j.ok ? '#00ff88' : '#ff4444';
+        if (j.ok) {
+            // Row indices are mirrored; the picked peaks no longer line up.
+            detectedPeaks = [];
+            selPeak = -1;
+            renderPeakTable();
+        }
         update();
     } catch (e) {
         el.textContent = 'spectrum order command failed';
@@ -650,44 +761,223 @@ document.getElementById('orientBtn').addEventListener('click', function () {
     spectrumCmd('/spectrum/orient', 'detecting spectrum order');
 });
 
-// Wavelength calibration: the firmware finds the peaks, the user types
-// the known wavelength of the reference lines, and the points are saved
-// as a piecewise-linear pixel -> nm map.
+// Wavelength calibration: the firmware finds the peaks, the user assigns
+// each peak to a known lamp line, and the points are saved as a
+// piecewise-linear pixel -> nm map.
+//
+// Two ways in:
+//   Auto match  - reuse the on-device lamp matcher (affine RANSAC) and get
+//                 a ready-to-apply suggestion plus its residual.
+//   Find peaks  - manual list; click a peak on the graph (or use the arrow
+//                 keys) and choose its line from the dropdown.
+function redraw() {
+    if (lastSpec) drawSpectrum(lastSpec, lastScale);
+}
+
+let redrawPending = false;
+function scheduleRedraw() {
+    if (redrawPending) return;
+    redrawPending = true;
+    requestAnimationFrame(function () { redrawPending = false; redraw(); });
+}
+
+// Screen position -> row index (only when inside the plot area).
+function canvasRowFromEvent(ev) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (ev.clientX - rect.left) * (canvas.width / rect.width);
+    const y = (ev.clientY - rect.top) * (canvas.height / rect.height);
+    const b = plotBox;
+    if (x < b.left || x > b.right || y < b.top || y > b.bottom) return null;
+    return { x: x, y: y, row: (x - b.left) / (b.right - b.left) * (specLen - 1) };
+}
+
+// Binned value at a row (the web graph has WEB_SPECTRUM_POINTS bins).
+function specValueAt(row) {
+    if (!lastSpec || lastSpec.length < 2) return 0;
+    const n = lastSpec.length;
+    const f = row / (specLen - 1) * (n - 1);
+    const i = Math.min(n - 2, Math.max(0, Math.floor(f)));
+    const t = f - i;
+    return lastSpec[i] * (1 - t) + lastSpec[i + 1] * t;
+}
+
+// Snap a click to the local maximum of the displayed curve (the peak
+// finder may have missed a weak line; this still picks it).
+function snapToLocalMax(row) {
+    if (!lastSpec || lastSpec.length < 2) return row;
+    const n = lastSpec.length;
+    const bin = Math.min(n - 1, Math.max(0, Math.round(row / (specLen - 1) * (n - 1))));
+    let best = bin;
+    const lo = Math.max(0, bin - 6), hi = Math.min(n - 1, bin + 6);
+    for (let i = lo; i <= hi; i++) if (lastSpec[i] > lastSpec[best]) best = i;
+    return best / (n - 1) * (specLen - 1);
+}
+
+function sensParams() {
+    const v = document.getElementById('sensSel').value.split(',');
+    return { thr: parseFloat(v[0]) / 100, prom: parseFloat(v[1]) / 100, minsep: parseInt(v[2], 10) };
+}
+
+function sensQuery() {
+    const p = sensParams();
+    return '&thr=' + p.thr.toFixed(4) + '&prom=' + p.prom.toFixed(4) + '&minsep=' + p.minsep;
+}
+
+async function loadLamps() {
+    try {
+        const r = await fetch('/cal/lamps');
+        const j = await r.json();
+        lampList = j.lamps || [];
+        const sel = document.getElementById('lampSel');
+        sel.innerHTML = '';
+        lampList.forEach(function (l, i) {
+            const o = document.createElement('option');
+            o.value = String(i);
+            o.textContent = l.name + ' (' + l.lines.length + ' lines)';
+            sel.appendChild(o);
+        });
+        renderPeakTable();
+    } catch (e) {
+        // Leave the dropdown empty - Find peaks still works without presets.
+    }
+}
+
+function currentLampIndex() {
+    const i = parseInt(document.getElementById('lampSel').value, 10);
+    return isFinite(i) ? i : 0;
+}
+
+function currentLamp() {
+    return lampList[currentLampIndex()] || null;
+}
+
+function updateSelInfo() {
+    const el = document.getElementById('selInfo');
+    if (selPeak < 0 || selPeak >= detectedPeaks.length) {
+        el.textContent = 'Click the graph to pick a peak; ←/→ steps between peaks.';
+        return;
+    }
+    const p = detectedPeaks[selPeak];
+    el.textContent = 'Peak ' + (selPeak + 1) + '/' + detectedPeaks.length +
+        ': row ' + p.px.toFixed(1) + ' = ' + pixelToNmJs(p.px).toFixed(1) + ' nm' +
+        (p.line !== null ? (' → assigned ' + p.line.toFixed(1) + ' nm') : ' → pick a line');
+}
+
+function renderPeakTable() {
+    const box = document.getElementById('peakTable');
+    box.innerHTML = '';
+    if (detectedPeaks.length === 0) return;
+
+    const lamp = currentLamp();
+    const lines = lamp ? lamp.lines : [];
+
+    detectedPeaks.forEach(function (p, i) {
+        const row = document.createElement('div');
+        row.className = 'prow' + (i === selPeak ? ' sel' : '');
+        row.addEventListener('click', function (ev) {
+            if (ev.target.tagName === 'SELECT' || ev.target.tagName === 'INPUT') return;
+            selPeak = i;
+            renderPeakTable();
+            redraw();
+        });
+
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = p.use;
+        cb.title = 'Use this peak in the calibration';
+        cb.addEventListener('change', function () {
+            p.use = cb.checked;
+            redraw();
+        });
+        row.appendChild(cb);
+
+        const label = document.createElement('span');
+        label.className = 'plabel';
+        label.textContent = (i + 1) + '.  row ' + p.px.toFixed(1) +
+            '  |  now ' + pixelToNmJs(p.px).toFixed(1) + ' nm' +
+            '  |  I ' + p.val.toFixed(0) +
+            (p.prom > 0 ? '  |  prom ' + p.prom.toFixed(1) : '');
+        row.appendChild(label);
+
+        const sel = document.createElement('select');
+        const none = document.createElement('option');
+        none.value = '';
+        none.textContent = '(no line)';
+        sel.appendChild(none);
+        lines.forEach(function (nm) {
+            let usedBy = -1;
+            for (let k = 0; k < detectedPeaks.length; k++) {
+                const q = detectedPeaks[k];
+                if (k !== i && q.line !== null && Math.abs(q.line - nm) < 0.01) {
+                    usedBy = k;
+                    break;
+                }
+            }
+            const o = document.createElement('option');
+            o.value = String(nm);
+            o.textContent = nm.toFixed(1) + ' nm' + (usedBy >= 0 ? ' (peak ' + (usedBy + 1) + ')' : '');
+            if (usedBy >= 0) o.disabled = true;
+            sel.appendChild(o);
+        });
+        if (p.line !== null) sel.value = String(p.line);
+        sel.addEventListener('change', function () {
+            p.line = sel.value === '' ? null : parseFloat(sel.value);
+            if (p.line !== null) p.use = true;
+            renderPeakTable();
+            redraw();
+            updateSelInfo();
+        });
+        row.appendChild(sel);
+
+        if (p.line !== null) {
+            const tag = document.createElement('span');
+            tag.className = 'stag';
+            tag.textContent = '✓';
+            row.appendChild(tag);
+        }
+        box.appendChild(row);
+    });
+    updateSelInfo();
+}
+
 async function findPeaks() {
     const el = document.getElementById('calMsg');
     el.textContent = 'finding peaks...';
     el.style.color = '#ffaa00';
     try {
-        const r = await fetch('/cal/peaks');
+        const r = await fetch('/cal/peaks?t=' + Date.now() + sensQuery());
         const j = await r.json();
-        const list = document.getElementById('peakList');
-        list.innerHTML = '';
         if (!j.ok) throw new Error(j.err || 'failed');
         if (!j.points || j.points.length === 0) {
-            el.textContent = 'No peaks found - check the light level and the band';
+            detectedPeaks = [];
+            selPeak = -1;
+            renderPeakTable();
+            redraw();
+            el.textContent = 'No peaks found - raise the light level or choose a more sensitive preset';
             el.style.color = '#ff4444';
             return;
         }
-        j.points.forEach(function (p) {
-            const row = document.createElement('div');
-            row.className = 'row';
-            row.style.marginTop = '6px';
-            const label = document.createElement('span');
-            label.style.fontSize = '12px';
-            label.style.minWidth = '250px';
-            label.textContent = 'row ' + p.px.toFixed(1) +
-                ' | now ' + p.nm.toFixed(1) + ' nm' +
-                ' | I ' + p.val.toFixed(0);
-            const inp = document.createElement('input');
-            inp.type = 'number';
-            inp.step = '0.1';
-            inp.placeholder = 'known nm';
-            inp.dataset.px = p.px;
-            row.appendChild(label);
-            row.appendChild(inp);
-            list.appendChild(row);
+        // Keep line assignments already made: re-running the search after a
+        // sensitivity change (or a newer frame) must not lose them.
+        const prev = detectedPeaks;
+        const taken = [];
+        detectedPeaks = j.points.map(function (p) {
+            let old = null;
+            for (let i = 0; i < prev.length; i++) {
+                const q = prev[i];
+                if (q.line === null || taken.indexOf(q.line) >= 0) continue;
+                if (Math.abs(q.px - p.px) < 6) { old = q; break; }
+            }
+            if (old) taken.push(old.line);
+            return { px: p.px, nm: p.nm, val: p.val, prom: p.prom,
+                     use: old ? old.use : false, line: old ? old.line : null };
         });
-        el.textContent = 'Type the known wavelength for at least 2 lines, then Apply. Leave the others empty.';
+        selPeak = -1;
+        renderPeakTable();
+        redraw();
+        el.textContent = j.points.length + ' peaks (threshold ' +
+            (j.thr * 100).toFixed(1) + '%, prominence ' + (j.prom * 100).toFixed(1) +
+            '%, gap ' + j.minsep + ' rows). Assign at least 2 lines, or press Auto match.';
         el.style.color = '#00ff88';
     } catch (e) {
         el.textContent = 'peak search failed: ' + e.message;
@@ -695,21 +985,103 @@ async function findPeaks() {
     }
 }
 
+// Reuse the firmware's lamp matcher: it tries every (line pair, peak pair)
+// as an affine row<-nm hypothesis and keeps the one that explains the most
+// lines. Nothing is stored until Apply is pressed.
+async function autoMatch() {
+    const el = document.getElementById('calMsg');
+    const lamp = currentLamp();
+    if (!lamp) {
+        el.textContent = 'Lamp list not loaded - press Find peaks and assign lines by hand';
+        el.style.color = '#ff4444';
+        return;
+    }
+    el.textContent = 'matching ' + lamp.name + ' lines...';
+    el.style.color = '#ffaa00';
+    try {
+        const r = await fetch('/cal/match?lamp=' + currentLampIndex() +
+                              '&t=' + Date.now() + sensQuery());
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.err || 'failed');
+
+        // Show every detected peak, not only the matched ones: a missed
+        // line stays grey in the list so it can be assigned by hand.
+        const matched = j.points || [];
+        let all = matched;
+        try {
+            const rp = await fetch('/cal/peaks?t=' + Date.now() + sensQuery());
+            const jp = await rp.json();
+            if (jp.ok && jp.points && jp.points.length > 0) all = jp.points;
+        } catch (e2) { /* fall back to the matched subset */ }
+
+        detectedPeaks = all.map(function (p) {
+            let line = null;
+            for (let i = 0; i < matched.length; i++) {
+                if (Math.abs(matched[i].px - p.px) < 1.0) { line = matched[i].nm; break; }
+            }
+            return { px: p.px, nm: p.nm, val: p.val, prom: p.prom,
+                     use: line !== null, line: line };
+        });
+        selPeak = -1;
+        renderPeakTable();
+        redraw();
+
+        let msg = lamp.name + ': matched ' + j.matched + '/' + j.of + ' lines';
+        if (matched.length > 0) {
+            msg += ', RMS ' + j.residualRows.toFixed(1) + ' row, span ' +
+                   j.spanNm.toFixed(0) + ' nm';
+        }
+        if (j.missing && j.missing.length > 0) {
+            msg += ' - missed ' + j.missing.map(function (v) { return v.toFixed(1); }).join(', ') + ' nm';
+        }
+        if (j.weak) {
+            msg += '. Weak match (' + (j.note || 'check the graph') +
+                   ') - verify the markers before Apply.';
+            el.style.color = '#ffaa00';
+        } else {
+            msg += '. Check the preview, then Apply.';
+            el.style.color = '#00ff88';
+        }
+        el.textContent = msg;
+    } catch (e) {
+        el.textContent = 'auto match failed: ' + e.message;
+        el.style.color = '#ff4444';
+    }
+}
+
 async function applyCalibration() {
     const el = document.getElementById('calMsg');
     const pts = [];
-    document.querySelectorAll('#peakList input').forEach(function (inp) {
-        if (inp.value.trim() === '') return;
-        const px = parseFloat(inp.dataset.px);
-        const nm = parseFloat(inp.value);
-        if (isFinite(px) && isFinite(nm)) pts.push([px, nm]);
+    detectedPeaks.forEach(function (p) {
+        if (!p.use || p.line === null) return;
+        pts.push([p.px, p.line]);
     });
     if (pts.length < 2) {
-        el.textContent = 'Enter at least 2 known wavelengths';
+        el.textContent = 'Assign at least 2 peaks to lamp lines first (or use Auto match)';
         el.style.color = '#ff4444';
         return;
     }
     pts.sort(function (a, b) { return a[0] - b[0]; });
+
+    // Keep points already in flash that the preview does not cover (e.g. a
+    // line added by hand for a lamp the preset does not list). The firmware
+    // stores at most 8 points, so stop when the set is full.
+    try {
+        const cr = await fetch('/cal');
+        const cj = await cr.json();
+        (cj.points || []).forEach(function (cp) {
+            if (pts.length >= 8) return;
+            for (let i = 0; i < pts.length; i++) {
+                if (Math.abs(pts[i][0] - cp[0]) < 3) return;   // covered
+            }
+            for (let i = 0; i < pts.length; i++) {
+                if (Math.abs(pts[i][1] - cp[1]) < 0.5) return;  // duplicate nm
+            }
+            pts.push([cp[0], cp[1]]);
+        });
+    } catch (e2) { /* merge is best-effort */ }
+    pts.sort(function (a, b) { return a[0] - b[0]; });
+
     const q = pts.map(function (p) {
         return p[0].toFixed(2) + ':' + p[1].toFixed(1);
     }).join(',');
@@ -733,7 +1105,9 @@ async function resetCalibration() {
         const r = await fetch('/cal/reset');
         const j = await r.json();
         if (!j.ok) throw new Error(j.err || 'reset failed');
-        document.getElementById('peakList').innerHTML = '';
+        detectedPeaks = [];
+        selPeak = -1;
+        renderPeakTable();
         el.textContent = 'Reset to the default 2-point mapping';
         el.style.color = '#00ff88';
         update();
@@ -778,9 +1152,79 @@ async function addManualPoint() {
 }
 
 document.getElementById('findPeaksBtn').addEventListener('click', findPeaks);
+document.getElementById('autoMatchBtn').addEventListener('click', autoMatch);
 document.getElementById('applyCalBtn').addEventListener('click', applyCalibration);
 document.getElementById('calResetBtn').addEventListener('click', resetCalibration);
 document.getElementById('calAddBtn').addEventListener('click', addManualPoint);
+document.getElementById('lampSel').addEventListener('change', function () {
+    // Line names/duplicates change with the lamp; keep the rows, drop the
+    // assignments that do not belong to the new lamp.
+    const lamp = currentLamp();
+    if (lamp) {
+        detectedPeaks.forEach(function (p) {
+            if (p.line === null) return;
+            let ok = false;
+            lamp.lines.forEach(function (nm) { if (Math.abs(nm - p.line) < 0.01) ok = true; });
+            if (!ok) { p.line = null; p.use = false; }
+        });
+    }
+    renderPeakTable();
+    redraw();
+});
+document.getElementById('sensSel').addEventListener('change', function () {
+    // Only re-read the peak list if the user already has one on screen.
+    if (detectedPeaks.length > 0) findPeaks();
+});
+
+// Click a peak on the graph. Near a detected peak -> select it; anywhere
+// else -> snap to the local maximum and add it as a manual pick.
+canvas.addEventListener('click', function (ev) {
+    const pt = canvasRowFromEvent(ev);
+    if (!pt) return;
+    let best = -1, bestD = 12;
+    for (let i = 0; i < detectedPeaks.length; i++) {
+        const d = Math.abs(detectedPeaks[i].px - pt.row);
+        if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best >= 0) {
+        selPeak = best;
+    } else {
+        const row = snapToLocalMax(pt.row);
+        detectedPeaks.push({
+            px: row, nm: pixelToNmJs(row), val: specValueAt(row),
+            prom: 0, use: false, line: null
+        });
+        detectedPeaks.sort(function (a, b) { return a.px - b.px; });
+        selPeak = detectedPeaks.findIndex(function (q) { return Math.abs(q.px - row) < 0.01; });
+    }
+    renderPeakTable();
+    redraw();
+});
+
+canvas.addEventListener('mousemove', function (ev) {
+    const pt = canvasRowFromEvent(ev);
+    hoverRow = pt ? pt.row : -1;
+    scheduleRedraw();
+});
+canvas.addEventListener('mouseleave', function () {
+    hoverRow = -1;
+    scheduleRedraw();
+});
+
+document.addEventListener('keydown', function (ev) {
+    if (detectedPeaks.length === 0) return;
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    // Only step peaks when the graph is the current focus (hovered or a
+    // peak already selected) so arrow keys still scroll the page.
+    if (selPeak < 0 && hoverRow < 0) return;
+    const t = ev.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT')) return;
+    ev.preventDefault();
+    if (selPeak < 0) selPeak = 0;
+    else selPeak = (selPeak + (ev.key === 'ArrowRight' ? 1 : -1) + detectedPeaks.length) % detectedPeaks.length;
+    renderPeakTable();
+    redraw();
+});
 
 document.getElementById('recordBtn').addEventListener('click', recordSample);
 document.getElementById('calBtn').addEventListener('click', calibrateAxis);
@@ -827,6 +1271,7 @@ function updateCam() {
 
 setInterval(update,500);
 setInterval(updateCam,1000);
+loadLamps();
 update();
 </script>
 </body></html>
@@ -1319,8 +1764,28 @@ void handleCalGet() {
     sendCalibrationJson(true, nullptr);
 }
 
+// Peak-finder settings shared by /cal/peaks and /cal/match. The web page
+// sends thr/prom as fractions of the frame maximum and minsep in rows.
+static void parsePeakParams(float &thr, float &prom, int &minsep, int &maxp) {
+    thr = server.hasArg("thr") ? server.arg("thr").toFloat() : 0.06f;
+    prom = server.hasArg("prom") ? server.arg("prom").toFloat() : 0.02f;
+    minsep = server.hasArg("minsep") ? server.arg("minsep").toInt() : 0;
+    maxp = server.hasArg("max") ? server.arg("max").toInt() : 12;
+
+    if (thr < 0.005f) thr = 0.005f;
+    if (thr > 0.60f) thr = 0.60f;
+    if (prom < 0.002f) prom = 0.002f;
+    if (prom > 0.60f) prom = 0.60f;
+    if (maxp < 2) maxp = 2;
+    if (maxp > 16) maxp = 16;
+    const int sepDefault = SPECTRUM_LEN / 96;
+    if (minsep <= 0) minsep = sepDefault;
+    if (minsep < 1) minsep = 1;
+    if (minsep > 40) minsep = 40;
+}
+
 // Detected peaks in the current (already smoothed) spectrum. The web
-// page shows them so the user only has to type the known wavelength of
+// page shows them so the user only has to assign the known wavelength of
 // each reference line.
 void handleCalPeaks() {
     if (lastSpectrumMs == 0 || millis() - lastSpectrumMs > 3000) {
@@ -1329,11 +1794,22 @@ void handleCalPeaks() {
         return;
     }
 
-    SpectrumPeak peaks[12];
-    int n = findSpectrumPeaks(spectrumCombined, SPECTRUM_LEN, peaks, 12);
+    float thr, prom;
+    int minsep, maxp;
+    parsePeakParams(thr, prom, minsep, maxp);
+
+    SpectrumPeak peaks[16];
+    const int n = findSpectrumPeaksEx(spectrumCombined, SPECTRUM_LEN, peaks,
+                                      maxp, thr, prom, minsep);
 
     String out = "{\"ok\":true,\"count\":";
     out += String(n);
+    out += ",\"thr\":";
+    out += String(thr, 4);
+    out += ",\"prom\":";
+    out += String(prom, 4);
+    out += ",\"minsep\":";
+    out += String(minsep);
     out += ",\"points\":[";
     for (int i = 0; i < n; i++) {
         if (i > 0) out += ",";
@@ -1346,6 +1822,164 @@ void handleCalPeaks() {
         out += ",\"prom\":";
         out += String(peaks[i].prominence, 1);
         out += "}";
+    }
+    out += "]}";
+    server.send(200, "application/json", out);
+}
+
+// The reference-lamp presets the UI can offer for auto matching.
+void handleCalLamps() {
+    String out = "{\"ok\":true,\"lamps\":[";
+    for (int i = 0; i < LAMP_PRESET_COUNT; i++) {
+        if (i > 0) out += ",";
+        out += "{\"name\":\"";
+        out += LAMP_PRESETS[i].name;
+        out += "\",\"lines\":[";
+        for (int k = 0; k < LAMP_PRESETS[i].count; k++) {
+            if (k > 0) out += ",";
+            out += String(LAMP_PRESETS[i].lines[k], 1);
+        }
+        out += "]}";
+    }
+    out += "]}";
+    server.send(200, "application/json", out);
+}
+
+// RMS distance (rows) of the matched points from their own least-squares
+// rows <- nm line. A small residual means the match is self-consistent.
+static float calResidualRows(const float *px, const float *nm, int n,
+                             float *scaleOut, float *offsetOut) {
+    if (px == nullptr || nm == nullptr || n < 2) return 0.0f;
+
+    double sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (int i = 0; i < n; i++) {
+        sx += nm[i];
+        sy += px[i];
+        sxx += (double)nm[i] * (double)nm[i];
+        sxy += (double)nm[i] * (double)px[i];
+    }
+    const double den = n * sxx - sx * sx;
+    if (fabs(den) < 1e-9) return 0.0f;
+
+    const double a = (n * sxy - sx * sy) / den;   // rows per nm
+    const double b = (sy - a * sx) / (double)n;
+    double err = 0;
+    for (int i = 0; i < n; i++) {
+        const double e = px[i] - (a * nm[i] + b);
+        err += e * e;
+    }
+    if (scaleOut != nullptr) *scaleOut = (float)a;
+    if (offsetOut != nullptr) *offsetOut = (float)b;
+    return (float)sqrt(err / (double)n);
+}
+
+// Local helper defined further down (with the on-screen calibration menu).
+// Declared here because the web handler below uses it; the Arduino
+// prototype generator would put the same declaration at the top anyway.
+static int matchLampLines(const SpectrumPeak *peaks, int np, int lampIndex,
+                          float *px, float *nm);
+
+// Suggest a wavelength calibration from a reference lamp without storing
+// it: the user inspects the preview (residual, missed lines) and presses
+// Apply, which goes through /cal/set like the manual flow.
+void handleCalMatch() {
+    if (lastSpectrumMs == 0 || millis() - lastSpectrumMs > 3000) {
+        server.send(409, "application/json",
+                    "{\"ok\":false,\"err\":\"spectrum is stale\"}");
+        return;
+    }
+
+    int lampIndex = server.hasArg("lamp") ? server.arg("lamp").toInt() : 0;
+    if (lampIndex < 0) lampIndex = 0;
+    if (lampIndex >= LAMP_PRESET_COUNT) lampIndex = LAMP_PRESET_COUNT - 1;
+
+    float thr, prom;
+    int minsep, maxp;
+    parsePeakParams(thr, prom, minsep, maxp);
+
+    SpectrumPeak peaks[16];
+    const int np = findSpectrumPeaksEx(spectrumCombined, SPECTRUM_LEN, peaks,
+                                       maxp, thr, prom, minsep);
+
+    float px[CAL_MAX_POINTS], nm[CAL_MAX_POINTS];
+    const int n = matchLampLines(peaks, np, lampIndex, px, nm);
+
+    float scale = 0.0f, offset = 0.0f;
+    const float rms = calResidualRows(px, nm, n, &scale, &offset);
+    const float span = (n > 0) ? (nm[n - 1] - nm[0]) : 0.0f;
+
+    // RANSAC can fit three unrelated peaks to a squeezed lamp pattern
+    // (the tolerance is in rows, so compression is not penalised). Flag
+    // such suggestions instead of silently offering them: too few lines,
+    // too narrow a span, or a dispersion far from the current mapping.
+    String note = "";
+    if (n < 3) {
+        note = "fewer than 3 lines";
+    } else if (span < LAMP_MIN_SPAN_NM) {
+        note = "span too small for a reliable map";
+    } else if (n * 10 < LAMP_PRESETS[lampIndex].count * 6) {
+        note = "only part of the lamp was matched";
+    } else if (calPointCount >= 2) {
+        const float spanPx = calPointPx[calPointCount - 1] - calPointPx[0];
+        const float spanNm = calPointNm[calPointCount - 1] - calPointNm[0];
+        if (spanNm > 1.0f) {
+            const float expected = spanPx / spanNm;
+            if (scale < expected * 0.5f || scale > expected * 2.0f) {
+                note = "dispersion far from the stored calibration";
+            }
+        }
+    }
+
+    String out = "{\"ok\":true,\"lamp\":\"";
+    out += LAMP_PRESETS[lampIndex].name;
+    out += "\",\"matched\":";
+    out += String(n);
+    out += ",\"of\":";
+    out += String(LAMP_PRESETS[lampIndex].count);
+    out += ",\"weak\":";
+    out += (note.length() > 0) ? "true" : "false";
+    out += ",\"note\":\"";
+    out += note;
+    out += "\"";
+    out += ",\"residualRows\":";
+    out += String(rms, 2);
+    out += ",\"spanNm\":";
+    out += String(span, 1);
+    out += ",\"rowsPerNm\":";
+    out += String(scale, 4);
+    out += ",\"points\":[";
+    for (int i = 0; i < n; i++) {
+        int bi = 0;
+        float bd = 1e9f;
+        for (int k = 0; k < np; k++) {
+            const float d = fabsf(peaks[k].pos - px[i]);
+            if (d < bd) { bd = d; bi = k; }
+        }
+        if (i > 0) out += ",";
+        out += "{\"px\":";
+        out += String(px[i], 2);
+        out += ",\"nm\":";
+        out += String(nm[i], 1);
+        out += ",\"val\":";
+        out += String(peaks[bi].value, 1);
+        out += ",\"prom\":";
+        out += String(peaks[bi].prominence, 1);
+        out += "}";
+    }
+    out += "],\"missing\":[";
+    bool first = true;
+    for (int i = 0; i < LAMP_PRESETS[lampIndex].count; i++) {
+        const float line = LAMP_PRESETS[lampIndex].lines[i];
+        bool used = false;
+        for (int k = 0; k < n; k++) {
+            // Lines closer than the merge tolerance share one peak (the
+            // 577/579 doublet), so they are not reported as missed.
+            if (fabsf(nm[k] - line) < LAMP_MERGE_NM) { used = true; break; }
+        }
+        if (used) continue;
+        if (!first) out += ",";
+        first = false;
+        out += String(line, 1);
     }
     out += "]}";
     server.send(200, "application/json", out);
@@ -1649,6 +2283,8 @@ void setup() {
     server.on("/spectrum/orient", HTTP_GET, handleSpectrumOrient);
     server.on("/cal", HTTP_GET, handleCalGet);
     server.on("/cal/peaks", HTTP_GET, handleCalPeaks);
+    server.on("/cal/lamps", HTTP_GET, handleCalLamps);
+    server.on("/cal/match", HTTP_GET, handleCalMatch);
     server.on("/cal/set", HTTP_GET, handleCalSet);
     server.on("/cal/reset", HTTP_GET, handleCalReset);
     server.on("/ping", HTTP_GET, []() {
@@ -1871,11 +2507,6 @@ char menuStatus[72] = "";
 // squeezes the whole lamp into a small part of the sensor cannot match
 // unrelated peaks. A merged doublet (577/579 nm in a fluorescent tube)
 // may share one peak; it still counts as a single row.
-#define LAMP_TOL_ROWS   4.0f
-#define LAMP_MERGE_NM   3.5f
-#define LAMP_MAX_PEAKS  16
-#define LAMP_MIN_SPAN_NM 50.0f
-
 static int matchLampHypothesis(const SpectrumPeak *peaks, int np,
                                int lampIndex, float scale, float offset,
                                float *px, float *nm, float *errorOut) {
