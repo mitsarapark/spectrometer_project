@@ -436,3 +436,4 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 | `1861044` | fix Arduino auto-prototype: ย้าย `LampPreset`/`LAMP_PRESETS` ขึ้นบนสุด และส่ง `lampIndex` แทน reference |
 | `7b50255` | fix projection axis fit: เติม pass คำนวณ brightness/globalPeak กลับมา + per-row normalize (row ที่ไม่มีแถบเป็น 0) |
 | `650f10b` | เลือก peak ง่ายขึ้น: `/cal/lamps` + `/cal/match` (auto match จาก preset + residual/weak), คลิก/←→ บนกราฟ + overlay marker, `findSpectrumPeaksEx()` + sensitivity 4 ระดับ |
+| `e68ef8e` | `/record` ปฏิเสธ conc ติดลบ/ไม่ใช่ตัวเลข (ค่า ≥0 อะไรก็ได้), `ml/train_model.py` เทรน PLSR หรือ linear (ridge/OLS) + `--model both`, augmentation เพิ่ม spectral shift + GroupKFold กัน leakage |
