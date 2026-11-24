@@ -27,7 +27,7 @@ Camera (RGB565 VGA 640x480)
    │         (MENU → calibration list: axis/dark/order/lamp/wavelength)
    ├─ Web  : /data (JSON) + /capture (JPEG)
    ├─ CSV  : /record?conc=.. → LittleFS /dataset.csv
-   └─ ML   : /dataset.csv → ml/train_plsr.py → model_weights.h → predictConcentration()
+   └─ ML   : /dataset.csv → ml/train_model.py → model_weights.h → predictConcentration()
 ```
 
 หลักการสำคัญ:
@@ -52,7 +52,7 @@ Camera (RGB565 VGA 640x480)
 - [x] Runtime N-point wavelength calibration: หา peak อัตโนมัติ/กรอกจุดเอง (px→nm) แล้ว fit piecewise-linear ผ่านทุกจุด สูงสุด 8 จุด + NVS
 - [x] หน้าเว็บ Wavelength calibration แบบใหม่: เลือกหลอด preset → **Auto match** (matcher affine RANSAC ตัวเดียวกับเมนูบนจอ) แสดง preview + RMS + เส้นที่ missed + ป้าย weak, หรือ **Find peaks** แล้วคลิก peak บนกราฟ / ←→ แล้วเลือกเส้นจาก dropdown; มี sensitivity 4 ระดับ (`/cal/peaks?thr=&prom=&minsep=`)
 - [x] เก็บ dataset CSV ลง flash (LittleFS หรือ FFat ตาม partition) ผ่านเว็บ + ดาวน์โหลด/ล้าง
-- [x] PLSR training pipeline (`ml/`) + data augmentation + export header
+- [x] Training pipeline (`ml/train_model.py`) แบบ PLSR และ linear (ridge/OLS) + data augmentation + export header เดียวกัน
 - [x] On-device inference (dot product) + แสดงผลบน LCD และเว็บ
 - [x] ปุ่ม PREDICT บนจอ (touch) + BOOT สำรอง
 - [x] ปุ่ม **MENU** บนจอ → เมนู calibrate ครบชุดโดยไม่ต้องเปิดเว็บ: axis calibrate, dark frame, flip/auto row order, เลือกหลอด reference (วนด้วยการกดซ้ำ), calibrate wavelength จาก preset, back
@@ -132,7 +132,8 @@ Partition scheme: **Huge APP (3MB No OTA/1MB SPIFFS)** หรือ **16M Flash 
 # บนเครื่อง PC
 cd ml
 python -m pip install -r requirements.txt
-python train_plsr.py --csv dataset.csv --unit "%"
+python train_model.py --csv dataset.csv --model both --unit "%"
+# --model plsr | linear | both  (both = เทรนทั้งคู่ เลือก cv-RMSE ต่ำสุดเป็น model_weights.h)
 # คัดลอก spectrometer/model_weights.h แล้ว rebuild/flash
 ```
 

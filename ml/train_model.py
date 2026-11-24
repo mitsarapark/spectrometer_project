@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""
+Train a linear model on a spectrometer dataset and export a C header that
+the ESP32 firmware can compile in.
+
+Two linear models are supported:
+
+  plsr   PLS regression, n_components chosen by cross-validation
+  linear ridge ("linear regression" with a tiny L2 term; alpha=0 is OLS)
+
+Both are collapsed into the same on-device form used by inference.h:
+
+    y = MODEL_B0 + sum(MODEL_B[i] * x[i])
+
+so the firmware never changes, only model_weights.h.
+
+Dataset format (written by the device at /dataset.csv):
+
+    nm_0,nm_1,...,nm_{K-1},concentration
+    i_0,i_1,...,i_{K-1},c
+    ...
+
+Usage:
+    python train_model.py --csv dataset.csv --model both --unit "mg/L"
+    python train_model.py --csv dataset.csv --model plsr
+    python train_model.py --csv dataset.csv --model linear --linear-alphas 0,1,10
+"""
+
+import argparse
+import datetime
+import pathlib
+import sys
+
+import numpy as np
+import pandas as pd
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.linear_model import LinearRegression, Ridge
+from sklearn.metrics import mean_squared_error, r2_score
+from sklearn.model_selection import GroupKFold, KFold, cross_val_predict
+from sklearn.preprocessing import StandardScaler
+
+try:
+    from augment import augment_dataset
+except ImportError:  # allow running from another directory
+    sys.path.insert(0, str(pathlib.Path(__file__).parent))
+    from augment import augment_dataset
+
+
+def load_dataset(csv_path):
+    df = pd.read_csv(csv_path)
+    if df.shape[1] < 2:
+        raise ValueError("dataset needs at least one wavelength column plus concentration")
+
+    try:
+        nm = np.array([float(c) for c in df.columns[:-1]], dtype=float)
+    except ValueError:
+        raise ValueError(
+            "first CSV row must be the wavelength header produced by the device"
+        )
+
+    X = df.iloc[:, :-1].to_numpy(dtype=float)
+    y = df.iloc[:, -1].to_numpy(dtype=float)
+
+    if len(X) < 3:
+        raise ValueError(f"need at least 3 samples, got {len(X)}")
+    if np.isnan(X).any() or not np.isfinite(y).all():
+        raise ValueError("dataset contains NaN / non-finite values")
+    if (y < 0).any():
+        raise ValueError("concentration must be >= 0 (the device rejects negative labels)")
+
+    return nm, X, y
+
+
+def make_splitter(y, groups, seed):
+    """Reuse one splitter for every candidate model so the CV scores are comparable.
+
+    Augmented rows inherit the index of the real sample they came from:
+    GroupKFold keeps all copies of one sample in the same fold, otherwise
+    the synthetic variants leak information into the validation set.
+    """
+    if groups is not None:
+        n_groups = len(np.unique(groups))
+        n_splits = min(5, n_groups)
+        if n_splits >= 2:
+            return GroupKFold(n_splits=n_splits), n_splits
+    n_splits = min(5, len(y))
+    return KFold(n_splits=n_splits, shuffle=True, random_state=seed), n_splits
+
+
+def cross_val_rmse(model, X, y, cv, groups=None):
+    pred = cross_val_predict(model, X, y, cv=cv, groups=groups).ravel()
+    return float(np.sqrt(mean_squared_error(y, pred)))
+
+
+def fit_plsr(Xs, y, cv, max_components, groups=None, verbose=True):
+    limit = max(1, min(max_components, Xs.shape[1], len(y) - 1))
+    best_k, best_rmse = 1, float("inf")
+    for k in range(1, limit + 1):
+        rmse = cross_val_rmse(PLSRegression(n_components=k, scale=False), Xs, y, cv, groups)
+        if verbose:
+            print(f"  plsr   n_components={k:2d}  cv-RMSE={rmse:.4f}")
+        if rmse < best_rmse:
+            best_k, best_rmse = k, rmse
+
+    model = PLSRegression(n_components=best_k, scale=False).fit(Xs, y)
+    return model, best_k, best_rmse, {"n_components": best_k}
+
+
+def make_linear_model(alpha):
+    """alpha == 0 -> plain OLS, otherwise ridge (still linear in x)."""
+    return LinearRegression() if alpha == 0 else Ridge(alpha=alpha)
+
+
+def fit_ridge(Xs, y, cv, alphas, groups=None, verbose=True):
+    best_a, best_rmse = alphas[0], float("inf")
+    for a in alphas:
+        rmse = cross_val_rmse(make_linear_model(a), Xs, y, cv, groups)
+        if verbose:
+            print(f"  linear alpha={a:<8g} cv-RMSE={rmse:.4f}")
+        if rmse < best_rmse:
+            best_a, best_rmse = a, rmse
+
+    model = make_linear_model(best_a).fit(Xs, y)
+    return model, best_a, best_rmse, {"alpha": best_a}
+
+
+def flatten_model(model, scaler):
+    """Collapse standardisation + linear model into y = B0 + sum(B[i] * x[i])."""
+    B = model.coef_.ravel() / scaler.scale_
+    intercept = np.ravel(getattr(model, "intercept_", 0.0))[0]
+    B0 = float(intercept - np.dot(B, scaler.mean_))
+    return B, B0
+
+
+def export_header(path, *, nm, B, B0, rmse, r2, name, unit, n_samples, params, splitter):
+    values = ", ".join(f"{v:.9g}f" for v in B)
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    param_line = ", ".join(f"{k}={v}" for k, v in params.items())
+    text = f"""#ifndef MODEL_WEIGHTS_H
+#define MODEL_WEIGHTS_H
+
+/*
+ * Generated by ml/train_model.py on {stamp}
+ *   model          : {name} ({param_line})
+ *   samples        : {n_samples} (after augmentation)
+ *   cv             : {splitter}
+ *   cv-RMSE        : {rmse:.4f}
+ *   R2 (augmented) : {r2:.4f}
+ *   wavelength span: {nm[0]:.1f} .. {nm[-1]:.1f} nm
+ *
+ * Do not edit by hand - rerun the training script instead.
+ * Prediction: y = MODEL_B0 + sum(MODEL_B[i] * x[i]) where x is
+ * spectrumCombined resampled to MODEL_INPUT_DIM points; B already
+ * includes the training-time standardisation.
+ */
+
+#define MODEL_READY      {1}
+#define MODEL_NAME       "{name}"
+#define MODEL_UNIT       "{unit}"
+#define MODEL_INPUT_DIM  {len(B)}
+#define MODEL_NM_MIN     {nm[0]:.4f}f
+#define MODEL_NM_MAX     {nm[-1]:.4f}f
+#define MODEL_RMSE       {rmse:.4f}f
+#define MODEL_TRAINED_AT "{stamp}"
+
+static const float MODEL_B0 = {B0:.9g}f;
+static const float MODEL_B[MODEL_INPUT_DIM] = {{ {values} }};
+
+#endif // MODEL_WEIGHTS_H
+"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def run_model(kind, Xs, y, cv, args, groups=None):
+    if kind == "plsr":
+        model, chosen, rmse, params = fit_plsr(
+            Xs, y, cv, args.max_components, groups, verbose=args.verbose
+        )
+        name = f"plsr k={chosen}"
+    else:
+        alphas = [float(v) for v in args.linear_alphas.split(",") if v.strip()]
+        model, chosen, rmse, params = fit_ridge(
+            Xs, y, cv, alphas, groups, verbose=args.verbose
+        )
+        name = "ridge" if chosen > 0 else "ols"
+        params = {"alpha": chosen}
+    return model, name, rmse, params
+
+
+def main(default_model="both"):
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--csv", default="dataset.csv", help="dataset CSV from the device")
+    parser.add_argument(
+        "--out",
+        default=str(pathlib.Path(__file__).parent.parent / "spectrometer" / "model_weights.h"),
+        help="generated header path (best model when --model both)",
+    )
+    parser.add_argument("--model", choices=("plsr", "linear", "both"), default=default_model,
+                        help="linear model to train; both keeps the better one")
+    parser.add_argument("--name", default=None, help="model name embedded in the header")
+    parser.add_argument("--unit", default="a.u.", help="concentration unit for the UI")
+    parser.add_argument("--max-components", type=int, default=15)
+    parser.add_argument("--linear-alphas", default="0,0.1,1,10,100",
+                        help="comma-separated ridge alpha candidates (0 = plain OLS)")
+    parser.add_argument("--no-augment", action="store_true")
+    parser.add_argument("--augment-copies", type=int, default=5)
+    parser.add_argument("--noise", type=float, default=0.01)
+    parser.add_argument("--baseline", type=float, default=1.0)
+    parser.add_argument("--scale", type=float, default=0.03)
+    parser.add_argument("--shift", type=float, default=2.0,
+                        help="max spectral shift in bins (0 disables)")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--quiet", dest="verbose", action="store_false")
+    args = parser.parse_args()
+
+    csv_path = pathlib.Path(args.csv)
+    nm, X, y = load_dataset(csv_path)
+    real_samples = X.shape[0]
+    print(f"loaded {real_samples} samples, {X.shape[1]} wavelengths "
+          f"({nm[0]:.1f}-{nm[-1]:.1f} nm)")
+
+    groups = None
+    if not args.no_augment:
+        X, y, groups = augment_dataset(
+            X, y,
+            copies=args.augment_copies,
+            noise=args.noise,
+            baseline=args.baseline,
+            scale=args.scale,
+            shift=args.shift,
+            seed=args.seed,
+            return_groups=True,
+        )
+        print(f"augmented to {X.shape[0]} samples "
+              f"(noise={args.noise}, baseline={args.baseline}, "
+              f"scale={args.scale}, shift={args.shift} bins)")
+
+    cv, n_splits = make_splitter(y, groups, args.seed)
+    print(f"cross-validation: {type(cv).__name__} n_splits={n_splits} "
+          f"({real_samples} real samples)")
+
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(X)
+
+    kinds = ("plsr", "linear") if args.model == "both" else (args.model,)
+    results = {}
+    for kind in kinds:
+        model, name, rmse, params = run_model(kind, Xs, y, cv, args, groups)
+        r2 = r2_score(y, model.predict(Xs).ravel())
+        B, B0 = flatten_model(model, scaler)
+
+        # The exported dot product must reproduce sklearn on the raw data.
+        check = float(np.max(np.abs(B0 + X @ B - model.predict(Xs).ravel())))
+        if check > 1e-3:
+            raise RuntimeError(f"{kind}: exported coefficients mismatch ({check:.3g})")
+
+        results[kind] = dict(model=model, name=name, rmse=rmse, r2=r2,
+                             B=B, B0=B0, params=params)
+        print(f"{kind:6s}: cv-RMSE={rmse:.4f}  R2={r2:.4f}  "
+              f"({', '.join(f'{k}={v}' for k, v in params.items())})")
+
+    best_kind = min(results, key=lambda k: results[k]["rmse"])
+    out = pathlib.Path(args.out)
+    for kind, res in results.items():
+        if kind == best_kind:
+            path = out
+        else:
+            path = out.with_name(f"{out.stem}_{kind}{out.suffix}")
+        export_header(
+            path, nm=nm, B=res["B"], B0=res["B0"],
+            rmse=res["rmse"], r2=res["r2"],
+            name=args.name or res["name"], unit=args.unit,
+            n_samples=len(y), params=res["params"], splitter=type(cv).__name__,
+        )
+        print(f"wrote {path}{'  <- active model' if kind == best_kind else ''}")
+
+    best = results[best_kind]
+    print(f"selected {best_kind} (cv-RMSE={best['rmse']:.4f})")
+    if best["r2"] < 0.7:
+        print("WARNING: low R2 - collect more samples or refine the calibration.",
+              file=sys.stderr)
+    if real_samples < 20:
+        print(f"NOTE: only {real_samples} real samples; a 120-point model needs "
+              "more data to generalise.", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

@@ -2,10 +2,11 @@
 #define INFERENCE_H
 
 /*
- * On-device PLS regression.
+ * On-device linear model (PLS regression or ridge/OLS exported by
+ * ml/train_model.py).
  *
  * The coefficients in model_weights.h are already the combined
- * standardisation + PLS vector, so scoring is a single dot product over
+ * standardisation + model vector, so scoring is a single dot product over
  * a resampled copy of spectrumCombined. This keeps the ESP32 side tiny
  * (no TensorFlow Lite Micro, no dynamic allocation).
  */

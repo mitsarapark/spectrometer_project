@@ -36,7 +36,7 @@
 - **เมนู calibrate บนจอ** (ปุ่ม MENU ข้าง PREDICT): axis calibrate / dark frame / flip+auto row order / เลือกหลอด reference (แตะซ้ำ) / calibrate wavelength จาก preset / back — ใช้ได้แม้เปิดเว็บไม่ได้; BOOT สั้น = เลื่อน, ค้าง = รัน, serial `m` เปิดเมนู
 - axis calibration (`/calibrate`, ปุ่มที่สามถ้าต่อ, serial `c`)
 - dataset CSV ลง LittleFS **หรือ** FFat (เลือกตาม partition อัตโนมัติ) + ดาวน์โหลด/ล้าง
-- PLSR training pipeline (`ml/`) + on-device dot-product inference
+- PLSR / linear (ridge-OLS) training pipeline (`ml/`) + on-device dot-product inference
 - ปุ่ม PREDICT บนจอ (ถ้า touch ใช้ได้) + BOOT สำรอง
 
 **ยังค้าง / ต้องทำต่อ**
@@ -63,9 +63,10 @@ spectrometer/                 <-- sketch หลัก (ชื่อโฟลเ�
   inference.h                 PLS dot product บนเครื่อง
   model_weights.h             โมเดลจาก ml/ (placeholder => MODEL_READY 0)
   touch.h                     อ่าน touch AXS15231B @ 0x3B ผ่าน BSP (bus 8/7, fallback ไป BOOT)
-ml/                           เทรน PLSR บน PC
-  train_plsr.py               CSV -> augment -> CV เลือก n_components -> export header
-  augment.py                  noise / baseline / gain drift
+ml/                           เทรน linear model บน PC
+  train_model.py              CSV -> augment -> CV (PLSR / ridge-OLS) -> export header
+  train_plsr.py               wrapper เดิม = train_model.py --model plsr
+  augment.py                  noise / baseline / gain drift / spectral shift
   README.md                   วิธีเก็บข้อมูล + เทรน + flash
 test/                         โค้ดทดสอบ display/camera (reference เท่านั้น)
 PROJECT_STATUS.md             สถานะ + ค่าคอนฟิก + roadmap
@@ -230,7 +231,7 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | `/` | หน้าเว็บ (กราฟ + ภาพกล้อง + overlay + Axis trim + Dataset panel) |
 | `/data` | JSON: `peak`, `peakNm`, `max`, `scale`, `nmStart/End`, `nmMin/Max`, `specLen`, `calCount`, `calActive`, `calPoints`, `axisA/B/On`, `invert`, `orientKnown`, `combine`, `col`, `colRange`, `modelReady`, `hasPred`, `pred`, `modelUnit`, `samples`, `fps`, `spectrum[160]` |
 | `/capture` | JPEG snapshot |
-| `/record?conc=<value>` | บันทึกแถว CSV (ปฏิเสธถ้าสเปกตรัมเก่า > 3 s) |
+| `/record?conc=<value>` | บันทึกแถว CSV (ปฏิเสธถ้าสเปกตรัมเก่า > 3 s หรือ `conc` ไม่ใช่ตัวเลข/ติดลบ) |
 | `/dataset.csv` | ดาวน์โหลด CSV |
 | `/dataset/clear` | ล้าง dataset |
 | `/calibrate` | เก็บ 20 เฟรม → median `a`,`b` แล้ว **lock** แนว (คืน `ok`,`locked`) |
@@ -283,12 +284,18 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 4. ```bash
    cd ml
    python -m pip install -r requirements.txt
-   python train_plsr.py --csv dataset.csv --unit "<หน่วย>"
+   python train_model.py --csv dataset.csv --model both --unit "<หน่วย>"
    ```
-5. คัดลอก `ml/model_weights.h` (ค่า default path คือ `spectrometer/model_weights.h`) ทับ แล้ว flash ใหม่
-6. `MODEL_READY` จะเป็น 1 → PREDICT ใช้งานได้
+   `--model plsr|linear|both` — `both` เทรนทั้งคู่แล้วเลือก cv-RMSE ต่ำสุดเป็น `model_weights.h`
+   (อีกตัวได้ `model_weights_plsr.h` / `model_weights_linear.h`); `train_plsr.py` ยังใช้ได้ (wrapper ของ `--model plsr`)
+5. Augmentation (เปิดไว้ ไม่ต้องสั่ง): noise, baseline offset, gain scale และ **spectral shift**
+   (`--noise`, `--baseline`, `--scale`, `--shift`; ปิดด้วย `--no-augment`)
+   CV ใช้ `GroupKFold` เพื่อไม่ให้สำเนา augmentation ของ sample เดียวกันรั่วข้าม fold
+6. คัดลอก `ml/model_weights.h` (ค่า default path คือ `spectrometer/model_weights.h`) ทับ แล้ว flash ใหม่
+7. `MODEL_READY` จะเป็น 1 → PREDICT ใช้งานได้
 
 ข้อบังคับ: เปลี่ยน exposure/gain/calibration/COMBINE_MODE/COMBINE_GAIN/CSV_POINTS → **เก็บ dataset ใหม่และเทรนใหม่**
+ค่า `conc` ที่กรอกเป็นเลขอะไรก็ได้ที่ **≥ 0** ในหน่วยของผู้ใช้ (100, 120, 0.5) — ห้ามปนหน่วยในชุดเดียว
 
 ---
 

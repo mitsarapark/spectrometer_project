@@ -410,7 +410,7 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
   <h3>ðŸ§ª Dataset</h3>
   <div class="row">
     <label for="concInput">Concentration</label>
-    <input id="concInput" type="number" step="0.01" value="0">
+    <input id="concInput" type="number" min="0" step="0.01" value="0">
     <button id="recordBtn">Record sample</button>
     <button id="calBtn">Calibrate axis</button>
     <button id="autoBtn">Auto align</button>
@@ -1522,6 +1522,13 @@ void handleRecord() {
         return;
     }
     float conc = server.arg("conc").toFloat();
+    // Any non-negative value is a valid label (100, 120, 0.5 mg/L, ...);
+    // only reject values that cannot be a concentration.
+    if (!isfinite(conc) || conc < 0.0f) {
+        server.send(400, "application/json",
+                    "{\"ok\":false,\"err\":\"conc must be a number >= 0\"}");
+        return;
+    }
     if (!appendSample(conc)) {
         server.send(500, "application/json", "{\"ok\":false,\"err\":\"write failed\"}");
         return;
