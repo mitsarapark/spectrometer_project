@@ -195,8 +195,9 @@ Axis detection (`spectrum_processing.h`):
 
 **Wavelength calibration**: ถ้ามีจุด calibrate ≥2 จุดใน NVS (`cal`) `pixelToNm()` จะใช้ piecewise-linear
 ผ่านจุดที่วัด (ไม่ใช่ 2-point เดิม) ทำให้ dispersion ที่ไม่เป็นเชิงเส้นตรงขึ้น; ถ้าไม่มีจะ fallback ไป `CAL_*`
-- หน้าเว็บมี 2 ทาง: **Auto match** (เลือกหลอด → matcher ตัวเดียวกับเมนูบนจอ → preview + residual, ยังไม่บันทึก)
-  และ **Find peaks** แล้วคลิก peak บนกราฟ / กด ←→ เลือก แล้วกำหนดเส้นหลอดจาก dropdown
+- หน้าเว็บมี 2 ทาง: **Auto match** (ต้องมี preset หลอดใน `LAMP_PRESETS` → matcher ตัวเดียวกับเมนูบนจอ → preview + residual, ยังไม่บันทึก)
+  และ **Find peaks** แล้วคลิก peak บนกราฟ / กด ←→ เลือก แล้วพิมพ์ nm ของเส้นนั้นลงช่องในแถว (ไม่มี preset ก็ใช้ทางนี้ได้)
+- แผง **Wavelength calibration (manual)** อยู่เหนือกราฟ; ทุก peak มีเลขกำกับบนกราฟและในตาราง (index เดียวกัน)
 - `/cal/peaks?thr=&prom=&minsep=&max=` รับค่า sensitivity จาก UI (fraction ของ max และระยะห่างเป็น row)
 - `/cal/peaks` หา peak จาก `spectrumCombined` (sub-pixel, prominence, แยกกันอย่างน้อยตาม `minsep` row)
 - `/cal/match?lamp=N` ใช้ `findSpectrumPeaksEx()` + `matchLampLines()` แล้วคืน `points`,`matched/of`,
@@ -210,9 +211,9 @@ Axis detection (`spectrum_processing.h`):
 **On-screen calibration menu** (`MENU` button ใน `display.h`, โลจิกใน `spectrometer.ino`):
 ใช้เมื่อเปิดเว็บไม่ได้ — เมนูมี 7 แถว: Axis calibrate / Dark frame / Flip row order / Auto row order /
 Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จะ **ไม่วาดกราฟ** (ยังวัดต่อ)
-- `Lamp preset` แตะซ้ำเพื่อวน preset ที่บรรจุในโค้ด: Fluorescent (405/436/546.1/577/579.1),
-  Hydrogen (410.2/434/486.1/656.3), Neon (585.2/588.2/594.5/614.3/640.2/650.7/667.8),
-  Cadmium (467.8/480/508.6/643.8)
+- `Lamp preset` แตะซ้ำเพื่อวน preset ที่บรรจุในโค้ด — **ตอนนี้ตารางว่างโดยตั้งใจ**
+  (`LAMP_PRESETS` ใน `spectrometer.ino` มีแค่ placeholder) เมนูจะขึ้น "(none)" / "No lamp preset";
+  เพิ่มหลอดเองได้ที่ตารางนั้น (ดูคอมเมนต์ตัวอย่างเหนือตาราง) แล้วทั้งเมนูบนจอและหน้าเว็บจะเห็นพร้อมกัน
 - `Calibrate wavelength` = `matchLampLines()` จับคู่เส้นหลอดกับ peak ที่ตรวจได้ โดยลองทุก
   (คู่เส้น × คู่ peak) เป็นสมการ affine row = scale*nm + offset แล้วเลือกสมการที่อธิบายเส้นได้มากสุด
   (RANSAC) — **ไม่ใช้ `pixelToNm()` เดิม** จึง calibrate ได้แม้ mapping ยังเพี้ยน
@@ -245,8 +246,8 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | `/spectrum/orient` | auto-detect ปลายน้ำเงินจากเฟรมปัจจุบัน + lock + NVS |
 | `/cal` | `{"count","active","nmStart","nmEnd","points":[[px,nm],...]}` |
 | `/cal/peaks` | peak ที่ตรวจได้: `px`, `nm` (ตาม cal ปัจจุบัน), `val`, `prom`; รับ `thr`,`prom`,`minsep`,`max` (clamp ฝั่ง firmware) และ echo ค่าที่ใช้จริงกลับมา |
-| `/cal/lamps` | รายการ preset หลอด: `{"lamps":[{"name","lines":[nm,...]},...]}` (มาจาก `LAMP_PRESETS`) |
-| `/cal/match?lamp=N` | ข้อเสนอ calibration จากหลอด preset (ไม่บันทึก): `points`, `matched/of`, `residualRows`, `spanNm`, `rowsPerNm`, `missing`, `weak`+`note` |
+| `/cal/lamps` | รายการ preset หลอด: `{"lamps":[{"name","lines":[nm,...]},...]}` (มาจาก `LAMP_PRESETS`; ว่างได้ = `lamps:[]`; หลอดที่มีเส้น <2 ถูกข้าม) |
+| `/cal/match?lamp=N` | ข้อเสนอ calibration จากหลอด preset (ไม่บันทึก): `points`, `matched/of`, `residualRows`, `spanNm`, `rowsPerNm`, `missing`, `weak`+`note`; ถ้าไม่มี preset → 400 |
 | `/cal/set?points=<px>:<nm>,...` | บันทึก 2-8 จุด (ต้องเรียง px/nm ขึ้น และอยู่ใน 380-700) |
 | `/cal/reset` | ล้าง calibration กลับไปใช้ `CAL_*` |
 | `/ping` | `pong` (ทดสอบเร็ว) |
@@ -365,7 +366,8 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 - เรียงลำดับ row (blue→red) ให้ถูกก่อน calibrate ไม่งั้นจุดจะถูก reject เพราะ nm เรียงกลับด้าน
 - Auto row order ต้องมีทั้งปลายแดง/น้ำเงิน; แหล่ง monochromatic จะคงค่าเดิม (`orientKnown=false`)
 - เมนูบนจอ (preset หลอด) ต้องมีเส้นของหลอดนั้น ≥3 เส้นและ span ≥50 nm; ถ้าไม่ผ่านจะขึ้นข้อความและคงตารางเดิม
-  หลอดนอก preset (เช่น Na) ต้องใช้หน้าเว็บ `/cal/set` หรือเพิ่ม preset ใน `LAMP_PRESETS`
+  **ตอนนี้ `LAMP_PRESETS` ว่าง** — calibrate ได้ 2 ทาง: หน้าเว็บ (Find peaks → คลิก peak → พิมพ์ nm → Apply)
+  หรือ `/cal/set`; ถ้าต้องการ preset ให้เพิ่มเองใน `LAMP_PRESETS` (`spectrometer.ino`)
 - `/cal/match` เป็นข้อเสนอ (advisory) เท่านั้น: matcher ยอมรับ hypothesis ที่ "บีบ" สเปกตรัมได้ เพราะ tolerance
   เป็น row → เคสหลอดผิด (เช่นเอา Neon ไปจับเส้น Hg) อาจได้ 3 จุดที่ residual ต่ำ; ดู `weak`+`note`
   (matched <60%, span สั้น, หรือ dispersion ต่างจากตารางเดิมเกิน 2 เท่า) และตรวจ marker บนกราฟก่อน Apply

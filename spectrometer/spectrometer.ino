@@ -243,23 +243,39 @@ struct LampPreset {
     int count;
 };
 
-// Hg lines of a fluorescent tube (the 577/579 pair usually merges into
-// one peak - the matcher tolerates that).
-static const float LAMP_FLUORESCENT_NM[] = {405.0f, 436.0f, 546.1f, 577.0f, 579.1f};
-// Hydrogen Balmer lines (discharge tube).
-static const float LAMP_HYDROGEN_NM[]    = {410.2f, 434.0f, 486.1f, 656.3f};
-// Neon sign / spectral tube.
-static const float LAMP_NEON_NM[]        = {585.2f, 588.2f, 594.5f, 614.3f, 640.2f, 650.7f, 667.8f};
-// Cadmium spectral tube.
-static const float LAMP_CADMIUM_NM[]     = {467.8f, 480.0f, 508.6f, 643.8f};
-
+// ---- Reference lamps ---------------------------------------------------
+// The table is intentionally EMPTY for now: the web panel shows
+// "(no lamps yet)" and the on-screen menu shows "(none)", so calibrate by
+// hand (Find peaks -> click a peak -> type its known wavelength).
+//
+// TO ADD A LAMP: write its known emission lines in nm, then add one row to
+// LAMP_PRESETS right below. Example:
+//
+//   static const float LAMP_NEON_NM[] = {585.2f, 588.2f, 594.5f,
+//                                        614.3f, 640.2f, 650.7f, 667.8f};
+//   {"Neon", LAMP_NEON_NM, 7},        // name, lines array, number of lines
+//
+// A lamp needs at least 2 lines (3+ spread over the range is better);
+// entries with fewer lines are ignored by /cal/lamps, /cal/match and the
+// on-screen "Lamp preset" row.
 static const LampPreset LAMP_PRESETS[] = {
-    {"Fluorescent", LAMP_FLUORESCENT_NM, 5},
-    {"Hydrogen",    LAMP_HYDROGEN_NM,    4},
-    {"Neon",        LAMP_NEON_NM,        7},
-    {"Cadmium",     LAMP_CADMIUM_NM,     4},
+    {"", nullptr, 0},   // placeholder - keeps the table valid while empty
 };
 static const int LAMP_PRESET_COUNT = (int)(sizeof(LAMP_PRESETS) / sizeof(LAMP_PRESETS[0]));
+
+static bool lampPresetAvailable(int i) {
+    return i >= 0 && i < LAMP_PRESET_COUNT &&
+           LAMP_PRESETS[i].lines != nullptr && LAMP_PRESETS[i].count >= 2;
+}
+
+// Next usable preset (wraps). Returns `from` when nothing is defined.
+static int nextLampPreset(int from) {
+    for (int k = 1; k <= LAMP_PRESET_COUNT; k++) {
+        const int i = (from + k) % LAMP_PRESET_COUNT;
+        if (lampPresetAvailable(i)) return i;
+    }
+    return from;
+}
 
 // Lamp matcher tuning (also used by the web preview to flag weak matches).
 #define LAMP_TOL_ROWS    4.0f
@@ -311,10 +327,12 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
 .row button:hover { background: #265172; }
 .row select { background: #0a0a0f; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 6px 8px; font-size: 13px; }
 #peakTable { margin-top: 10px; }
-#peakTable .prow { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-bottom: 1px solid #1d2b36; font-size: 12px; cursor: pointer; }
+#peakTable .prow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 6px; border-bottom: 1px solid #1d2b36; font-size: 12px; cursor: pointer; }
 #peakTable .prow:hover { background: #101d26; }
 #peakTable .prow.sel { background: #143246; }
 #peakTable .plabel { min-width: 250px; color: #cfe6f5; }
+#peakTable .pnum { font-weight: bold; color: #ffdd00; min-width: 22px; }
+#peakTable input { background: #0a0a0f; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 4px 6px; font-size: 12px; width: 90px; }
 #peakTable select { background: #0a0a0f; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 4px 6px; font-size: 12px; }
 #peakTable .stag { color: #00c070; font-size: 11px; }
 </style>
@@ -328,6 +346,36 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
   <div class="box"><h3>Max Intensity</h3><div id="max">--</div></div>
   <div class="box"><h3>Concentration</h3><div id="conc">--</div></div>
   <div class="box"><h3>FPS</h3><div id="fps">--</div></div>
+</div>
+<div class="cam-box" style="margin-top:0">
+  <h3>Wavelength calibration (manual)</h3>
+  <div class="status" id="calStatus">Calibration: --</div>
+  <div class="row">
+    <label>Lamp</label>
+    <select id="lampSel"></select>
+    <button id="autoMatchBtn">Auto match</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <label>Sensitivity</label>
+    <select id="sensSel">
+      <option value="12,5,8">Weak lines</option>
+      <option value="6,2,5" selected>Normal</option>
+      <option value="3,1,3">Sensitive</option>
+      <option value="1.5,0.5,2">Very sensitive</option>
+    </select>
+    <button id="findPeaksBtn">Find peaks</button>
+    <button id="calResetBtn">Reset to default</button>
+    <button id="applyCalBtn">Apply calibration</button>
+  </div>
+  <div id="peakTable"></div>
+  <div class="row" style="margin-top:8px">
+    <label>Manual</label>
+    <input id="calPxInput" type="number" step="0.1" placeholder="row (px)" style="width:110px">
+    <input id="calNmInput" type="number" step="0.1" placeholder="known nm" style="width:110px">
+    <button id="calAddBtn">Add point</button>
+  </div>
+  <div class="status" id="selInfo">Click a peak on the graph below (or use ←/→) to select it.</div>
+  <div class="status" id="calMsg">Press Find peaks, then click a peak in the graph below and type its known wavelength (nm). The number on each marker is the same index as in the list. Assign at least 2 points (3+ lines spread across the graph is better), then press Apply. Points are stored in flash.</div>
 </div>
 <canvas id="spectrumCanvas" width="640" height="300"></canvas>
 <div class="cam-box">
@@ -375,36 +423,6 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
     <button id="orientBtn">Auto detect order</button>
   </div>
   <div class="status">Graph x-axis must run blue (380 nm, left) to red (700 nm, right). Flip if the blue end is on the right. Auto detect looks at where the red/blue bands sit in the current frame.</div>
-</div>
-<div class="cam-box" style="margin-top:20px">
-  <h3>Wavelength calibration</h3>
-  <div class="status" id="calStatus">Calibration: --</div>
-  <div class="row">
-    <label>Lamp</label>
-    <select id="lampSel"></select>
-    <button id="autoMatchBtn">Auto match</button>
-  </div>
-  <div class="row" style="margin-top:8px">
-    <label>Sensitivity</label>
-    <select id="sensSel">
-      <option value="12,5,8">Weak lines</option>
-      <option value="6,2,5" selected>Normal</option>
-      <option value="3,1,3">Sensitive</option>
-      <option value="1.5,0.5,2">Very sensitive</option>
-    </select>
-    <button id="findPeaksBtn">Find peaks</button>
-    <button id="calResetBtn">Reset to default</button>
-    <button id="applyCalBtn">Apply calibration</button>
-  </div>
-  <div id="peakTable"></div>
-  <div class="row" style="margin-top:8px">
-    <label>Manual</label>
-    <input id="calPxInput" type="number" step="0.1" placeholder="row (px)" style="width:110px">
-    <input id="calNmInput" type="number" step="0.1" placeholder="known nm" style="width:110px">
-    <button id="calAddBtn">Add point</button>
-  </div>
-  <div class="status" id="selInfo">Click the graph to pick a peak; ←/→ steps between peaks.</div>
-  <div class="status" id="calMsg">Pick the reference lamp, press Auto match, check the preview, then Apply. Fallback: Find peaks, then click a peak in the graph and choose its line from the dropdown. Points must increase left to right; they are stored in flash.</div>
 </div>
 <div class="cam-box" style="margin-top:20px">
   <h3>ðŸ§ª Dataset</h3>
@@ -552,23 +570,37 @@ function drawSpectrum(data, scale, nmStart, nmEnd) {
     }
 
     // ---- Calibration overlay -------------------------------------------
-    // Detected peaks: dashed marker + number. Green = a reference line is
-    // assigned, grey = still unassigned, yellow = selected (click / arrows).
+    // Every detected peak gets a dashed marker plus a numbered badge at its
+    // apex, so the graph and the peak table share the same index.
+    // Green = wavelength assigned, grey = still unassigned,
+    // yellow = selected (click / arrow keys).
     for (let i = 0; i < detectedPeaks.length; i++) {
         const p = detectedPeaks[i];
         if (p.px < 0 || p.px > specLen - 1) continue;
         const x = left + (p.px / (specLen - 1)) * gw;
         const isSel = (i === selPeak);
-        const col = isSel ? '#ffdd00' : (p.line !== null ? '#00c070' : '#3f5566');
+        const col = isSel ? '#ffdd00' : (p.line !== null ? '#00c070' : '#5f7d90');
+
         ctx.setLineDash([3, 3]);
         ctx.strokeStyle = col;
         ctx.lineWidth = isSel ? 2 : 1;
         ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
         ctx.setLineDash([]);
+
+        const sc = (scale > 0) ? scale : 1;
+        const vy = bottom - Math.min(1, Math.max(0, p.val / sc)) * gh;
+        const by = Math.max(top + 11, Math.min(bottom - 11, vy - 13));
+        ctx.beginPath();
+        ctx.arc(x, by, 8, 0, Math.PI * 2);
         ctx.fillStyle = col;
-        ctx.font = '10px Arial';
+        ctx.fill();
+        ctx.strokeStyle = '#04121c';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#04121c';
+        ctx.font = 'bold 10px Arial';
         ctx.textAlign = 'center';
-        ctx.fillText(String(i + 1), x, top + 10);
+        ctx.fillText(String(i + 1), x, by + 3.5);
     }
 
     // Already stored calibration points: green triangles on the x-axis.
@@ -827,24 +859,40 @@ async function loadLamps() {
     try {
         const r = await fetch('/cal/lamps');
         const j = await r.json();
-        lampList = j.lamps || [];
+        // A reference lamp needs at least 2 lines; the firmware also ignores
+        // the placeholder entry, so an empty table is normal.
+        lampList = (j.lamps || []).filter(function (l) {
+            return l.lines && l.lines.length >= 2;
+        });
         const sel = document.getElementById('lampSel');
         sel.innerHTML = '';
-        lampList.forEach(function (l, i) {
+        if (lampList.length === 0) {
             const o = document.createElement('option');
-            o.value = String(i);
-            o.textContent = l.name + ' (' + l.lines.length + ' lines)';
+            o.value = '';
+            o.textContent = '(no lamps yet)';
             sel.appendChild(o);
-        });
+            sel.disabled = true;
+            document.getElementById('autoMatchBtn').disabled = true;
+        } else {
+            sel.disabled = false;
+            document.getElementById('autoMatchBtn').disabled = false;
+            lampList.forEach(function (l, i) {
+                const o = document.createElement('option');
+                o.value = String(i);
+                o.textContent = l.name + ' (' + l.lines.length + ' lines)';
+                sel.appendChild(o);
+            });
+        }
         renderPeakTable();
     } catch (e) {
-        // Leave the dropdown empty - Find peaks still works without presets.
+        // Leave the dropdown empty - Find peaks and manual nm entry still work.
+        document.getElementById('autoMatchBtn').disabled = true;
     }
 }
 
 function currentLampIndex() {
     const i = parseInt(document.getElementById('lampSel').value, 10);
-    return isFinite(i) ? i : 0;
+    return isFinite(i) ? i : -1;
 }
 
 function currentLamp() {
@@ -854,13 +902,14 @@ function currentLamp() {
 function updateSelInfo() {
     const el = document.getElementById('selInfo');
     if (selPeak < 0 || selPeak >= detectedPeaks.length) {
-        el.textContent = 'Click the graph to pick a peak; ←/→ steps between peaks.';
+        el.textContent = 'Click a peak on the graph below (or use ←/→) to select it.';
         return;
     }
     const p = detectedPeaks[selPeak];
     el.textContent = 'Peak ' + (selPeak + 1) + '/' + detectedPeaks.length +
         ': row ' + p.px.toFixed(1) + ' = ' + pixelToNmJs(p.px).toFixed(1) + ' nm' +
-        (p.line !== null ? (' → assigned ' + p.line.toFixed(1) + ' nm') : ' → pick a line');
+        (p.line !== null ? (' → assigned ' + p.line.toFixed(1) + ' nm')
+                         : ' → type its known wavelength (nm)');
 }
 
 function renderPeakTable() {
@@ -891,43 +940,73 @@ function renderPeakTable() {
         });
         row.appendChild(cb);
 
+        const num = document.createElement('span');
+        num.className = 'pnum';
+        num.textContent = String(i + 1);
+        row.appendChild(num);
+
         const label = document.createElement('span');
         label.className = 'plabel';
-        label.textContent = (i + 1) + '.  row ' + p.px.toFixed(1) +
+        label.textContent = 'row ' + p.px.toFixed(1) +
             '  |  now ' + pixelToNmJs(p.px).toFixed(1) + ' nm' +
             '  |  I ' + p.val.toFixed(0) +
             (p.prom > 0 ? '  |  prom ' + p.prom.toFixed(1) : '');
         row.appendChild(label);
 
-        const sel = document.createElement('select');
-        const none = document.createElement('option');
-        none.value = '';
-        none.textContent = '(no line)';
-        sel.appendChild(none);
-        lines.forEach(function (nm) {
-            let usedBy = -1;
-            for (let k = 0; k < detectedPeaks.length; k++) {
-                const q = detectedPeaks[k];
-                if (k !== i && q.line !== null && Math.abs(q.line - nm) < 0.01) {
-                    usedBy = k;
-                    break;
+        if (lines.length === 0) {
+            // No reference lamp table: type the known wavelength by hand.
+            const nmIn = document.createElement('input');
+            nmIn.type = 'number';
+            nmIn.step = '0.1';
+            nmIn.placeholder = 'known nm';
+            nmIn.title = 'Known wavelength of this peak (nm)';
+            nmIn.value = (p.line !== null) ? String(p.line) : '';
+            nmIn.addEventListener('change', function () {
+                const v = parseFloat(nmIn.value);
+                if (isFinite(v) && v > 0) {
+                    p.line = v;
+                    p.use = true;
+                } else {
+                    nmIn.value = '';
+                    p.line = null;
+                    p.use = false;
                 }
-            }
-            const o = document.createElement('option');
-            o.value = String(nm);
-            o.textContent = nm.toFixed(1) + ' nm' + (usedBy >= 0 ? ' (peak ' + (usedBy + 1) + ')' : '');
-            if (usedBy >= 0) o.disabled = true;
-            sel.appendChild(o);
-        });
-        if (p.line !== null) sel.value = String(p.line);
-        sel.addEventListener('change', function () {
-            p.line = sel.value === '' ? null : parseFloat(sel.value);
-            if (p.line !== null) p.use = true;
-            renderPeakTable();
-            redraw();
-            updateSelInfo();
-        });
-        row.appendChild(sel);
+                renderPeakTable();
+                redraw();
+                updateSelInfo();
+            });
+            row.appendChild(nmIn);
+        } else {
+            const sel = document.createElement('select');
+            const none = document.createElement('option');
+            none.value = '';
+            none.textContent = '(no line)';
+            sel.appendChild(none);
+            lines.forEach(function (nm) {
+                let usedBy = -1;
+                for (let k = 0; k < detectedPeaks.length; k++) {
+                    const q = detectedPeaks[k];
+                    if (k !== i && q.line !== null && Math.abs(q.line - nm) < 0.01) {
+                        usedBy = k;
+                        break;
+                    }
+                }
+                const o = document.createElement('option');
+                o.value = String(nm);
+                o.textContent = nm.toFixed(1) + ' nm' + (usedBy >= 0 ? ' (peak ' + (usedBy + 1) + ')' : '');
+                if (usedBy >= 0) o.disabled = true;
+                sel.appendChild(o);
+            });
+            if (p.line !== null) sel.value = String(p.line);
+            sel.addEventListener('change', function () {
+                p.line = sel.value === '' ? null : parseFloat(sel.value);
+                if (p.line !== null) p.use = true;
+                renderPeakTable();
+                redraw();
+                updateSelInfo();
+            });
+            row.appendChild(sel);
+        }
 
         if (p.line !== null) {
             const tag = document.createElement('span');
@@ -992,7 +1071,8 @@ async function autoMatch() {
     const el = document.getElementById('calMsg');
     const lamp = currentLamp();
     if (!lamp) {
-        el.textContent = 'Lamp list not loaded - press Find peaks and assign lines by hand';
+        el.textContent = 'No reference lamp defined - type the known nm for each peak, ' +
+                         'or add a lamp table in LAMP_PRESETS (spectrometer.ino)';
         el.style.color = '#ff4444';
         return;
     }
@@ -1057,7 +1137,8 @@ async function applyCalibration() {
         pts.push([p.px, p.line]);
     });
     if (pts.length < 2) {
-        el.textContent = 'Assign at least 2 peaks to lamp lines first (or use Auto match)';
+        el.textContent = 'Assign at least 2 peaks to known wavelengths first ' +
+                         '(type the nm in the row, or use a lamp preset)';
         el.style.color = '#ff4444';
         return;
     }
@@ -1837,8 +1918,11 @@ void handleCalPeaks() {
 // The reference-lamp presets the UI can offer for auto matching.
 void handleCalLamps() {
     String out = "{\"ok\":true,\"lamps\":[";
+    bool first = true;
     for (int i = 0; i < LAMP_PRESET_COUNT; i++) {
-        if (i > 0) out += ",";
+        if (!lampPresetAvailable(i)) continue;
+        if (!first) out += ",";
+        first = false;
         out += "{\"name\":\"";
         out += LAMP_PRESETS[i].name;
         out += "\",\"lines\":[";
@@ -1899,6 +1983,11 @@ void handleCalMatch() {
     int lampIndex = server.hasArg("lamp") ? server.arg("lamp").toInt() : 0;
     if (lampIndex < 0) lampIndex = 0;
     if (lampIndex >= LAMP_PRESET_COUNT) lampIndex = LAMP_PRESET_COUNT - 1;
+    if (!lampPresetAvailable(lampIndex)) {
+        server.send(400, "application/json",
+                    "{\"ok\":false,\"err\":\"no reference lamp defined (add one to LAMP_PRESETS)\"}");
+        return;
+    }
 
     float thr, prom;
     int minsep, maxp;
@@ -2604,6 +2693,10 @@ static int matchLampLines(const SpectrumPeak *peaks, int np, int lampIndex,
 // Detect the selected lamp's lines and store them as the runtime
 // wavelength calibration. On failure the previous table is untouched.
 static bool applyLampCalibration(String &msg) {
+    if (!lampPresetAvailable(lampPresetIndex)) {
+        msg = "No lamp preset - add lines to LAMP_PRESETS";
+        return false;
+    }
     const LampPreset &lamp = LAMP_PRESETS[lampPresetIndex];
 
     if (lastSpectrumMs == 0 || millis() - lastSpectrumMs > 3000) {
@@ -2661,7 +2754,10 @@ static bool applyLampCalibration(String &msg) {
 }
 
 static void drawMenu() {
-    drawMenuScreen(LAMP_PRESETS[lampPresetIndex].name, menuStatus, menuSel);
+    drawMenuScreen(lampPresetAvailable(lampPresetIndex)
+                       ? LAMP_PRESETS[lampPresetIndex].name
+                       : "(none)",
+                   menuStatus, menuSel);
     gfx->flush();
 }
 
@@ -2710,11 +2806,18 @@ static void runMenuAction(int row) {
                                       : "Camera busy"));
             break;
         }
-        case 4:
-            lampPresetIndex = (lampPresetIndex + 1) % LAMP_PRESET_COUNT;
-            snprintf(menuStatus, sizeof(menuStatus), "Lamp: %s",
-                     LAMP_PRESETS[lampPresetIndex].name);
+        case 4: {
+            const int next = nextLampPreset(lampPresetIndex);
+            if (!lampPresetAvailable(next)) {
+                snprintf(menuStatus, sizeof(menuStatus),
+                         "No lamp preset - add in LAMP_PRESETS");
+            } else {
+                lampPresetIndex = next;
+                snprintf(menuStatus, sizeof(menuStatus), "Lamp: %s",
+                         LAMP_PRESETS[lampPresetIndex].name);
+            }
             break;
+        }
         case 5: {
             String msg;
             applyLampCalibration(msg);

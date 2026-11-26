@@ -50,13 +50,13 @@ Camera (RGB565 VGA 640x480)
 - [x] กราฟเว็บมี overlay ของ calibration: เส้นประต่อ peak (เขียว = กำหนดเส้นแล้ว, เทา = ยังไม่กำหนด, เหลือง = ที่เลือก), สามเหลี่ยมสีเขียวที่จุด cal ที่บันทึกไว้, tooltip row/nm/intensity
 - [x] 2-point wavelength calibration (`CAL_PIXEL_*`, `CAL_NM_*`) เป็น fallback
 - [x] Runtime N-point wavelength calibration: หา peak อัตโนมัติ/กรอกจุดเอง (px→nm) แล้ว fit piecewise-linear ผ่านทุกจุด สูงสุด 8 จุด + NVS
-- [x] หน้าเว็บ Wavelength calibration แบบใหม่: เลือกหลอด preset → **Auto match** (matcher affine RANSAC ตัวเดียวกับเมนูบนจอ) แสดง preview + RMS + เส้นที่ missed + ป้าย weak, หรือ **Find peaks** แล้วคลิก peak บนกราฟ / ←→ แล้วเลือกเส้นจาก dropdown; มี sensitivity 4 ระดับ (`/cal/peaks?thr=&prom=&minsep=`)
+- [x] หน้าเว็บ Wavelength calibration (manual) อยู่ **เหนือกราฟ**: **Find peaks** → คลิก peak (มีเลขกำกับบนกราฟ/ในตาราง) → พิมพ์ nm ของเส้นนั้น → Apply; ถ้ามี preset หลอดจะใช้ **Auto match** (matcher affine RANSAC ตัวเดียวกับเมนูบนจอ, preview + RMS + missed + weak) ได้; sensitivity 4 ระดับ (`/cal/peaks?thr=&prom=&minsep=`)
 - [x] เก็บ dataset CSV ลง flash (LittleFS หรือ FFat ตาม partition) ผ่านเว็บ + ดาวน์โหลด/ล้าง
 - [x] Training pipeline (`ml/train_model.py`) แบบ PLSR และ linear (ridge/OLS) + data augmentation + export header เดียวกัน
 - [x] On-device inference (dot product) + แสดงผลบน LCD และเว็บ
 - [x] ปุ่ม PREDICT บนจอ (touch) + BOOT สำรอง
 - [x] ปุ่ม **MENU** บนจอ → เมนู calibrate ครบชุดโดยไม่ต้องเปิดเว็บ: axis calibrate, dark frame, flip/auto row order, เลือกหลอด reference (วนด้วยการกดซ้ำ), calibrate wavelength จาก preset, back
-- [x] Wavelength calibration จาก preset หลอด (Fluorescent/Hydrogen/Neon/Cadmium) — จับคู่ peak กับเส้นหลอดด้วย affine RANSAC (ไม่ต้องพึ่ง mapping เดิม) ต้องได้ ≥3 row และ span ≥50 nm; สำเร็จแล้วเก็บ NVS `cal` เหมือนทางเว็บ
+- [x] Wavelength calibration จาก preset หลอด — จับคู่ peak กับเส้นหลอดด้วย affine RANSAC (ไม่ต้องพึ่ง mapping เดิม) ต้องได้ ≥3 row และ span ≥50 nm; สำเร็จแล้วเก็บ NVS `cal` เหมือนทางเว็บ (**ตาราง `LAMP_PRESETS` ตอนนี้ว่าง — เพิ่มหลอดเองภายหลัง**)
 - [x] Auto center-line: fit `x(y)=a*y+b` ตามแนวสเปกตรัม (แก้ tilt/offset), **ไม่ track เอง** — ขยับเฉพาะตอน calibrate
 - [x] Axis calibration (ปุ่มที่สาม/`/calibrate`/serial `c`) → **lock + เก็บ NVS**, `/axis/auto` = fit เฟรมเดียวแล้ว lock
 - [x] แถบ **Axis trim** บนหน้าเว็บ: ขยับ tilt `a` / offset `b` เอง (`/axis/nudge`, `/axis/set`, `/axis/reset`, `/axis/save`) แล้ว lock + เก็บ NVS (หน่วง 1.5 s กันเขียน flash ถี่)
@@ -148,7 +148,7 @@ python train_model.py --csv dataset.csv --model both --unit "%"
 - Axis calibration เก็บใน NVS (`Preferences` namespace `axis`) → คงอยู่ข้าม reboot; ถ้าย้ายแท่น/เปลี่ยนแสงต้อง calibrate ใหม่
 - **ปุ่มกายภาพยังไม่ผูกครบ**: `DARKFRAME_BUTTON_PIN = 0` (BOOT) และ `CAL_BUTTON_PIN = -1`; ต้องตั้งเมื่อรู้ GPIO จริง
 - ใช้ `/calibrate` หรือ serial `c` แทนปุ่ม calibrate ได้
-- Wavelength calibration จากเมนูบนจอ (preset หลอด) ต้องมีเส้นหลอดจริง ≥3 เส้นและกระจาย ≥50 nm ไม่งั้นจะปฏิเสธและคงค่าเดิม; ชุดที่บรรจุไว้คือ Fluorescent, Hydrogen, Neon, Cadmium — หลอดอื่นต้องใช้หน้าเว็บ (`/cal/set`) หรือเพิ่ม preset ในโค้ด
+- Wavelength calibration จากเมนูบนจอ (preset หลอด) ต้องมีเส้นหลอดจริง ≥3 เส้นและกระจาย ≥50 nm ไม่งั้นจะปฏิเสธและคงค่าเดิม; `LAMP_PRESETS` ปัจจุบัน **ว่าง** (มีแต่ placeholder) — calibrate ด้วยหน้าเว็บ (Find peaks → คลิก peak → พิมพ์ nm → Apply) หรือ `/cal/set`; ถ้าต้องการ preset ให้เพิ่มใน `spectrometer/spectrometer.ino` แล้วทั้งเว็บและเมนูบนจอจะเห็นพร้อมกัน
 - Auto match บนเว็บเป็น **ข้อเสนอ** ไม่บันทึกเอง: matcher ยอมรับ hypothesis ที่บีบสเปกตรัมได้ (tolerance เป็น row) จึงอาจจับหลอดผิดได้ 3 จุด — ดู `Weak match` / `matched x/y` / `missing` และ marker บนกราฟก่อนกด Apply
 - `/capture` ดึงเฟรมใหม่แยกจาก loop → บางรอบ measurement frame ถูกใช้ไป
 - อัตราเฟรมจำกัดจาก canvas flush + JPEG conversion
@@ -164,7 +164,7 @@ python train_model.py --csv dataset.csv --model both --unit "%"
 
 ## 9. Roadmap
 
-1. **Calibration จริง** — เลือกหลอด preset แล้วกด **Auto match** (หรือ Find peaks + คลิก peak) แล้ว Apply (NVS, ไม่ต้อง reflash), ตรวจกับหลอดอื่น
+1. **Calibration จริง** — Find peaks → คลิก peak → พิมพ์ nm (หรือเพิ่ม preset หลอดแล้วใช้ Auto match) แล้ว Apply (NVS, ไม่ต้อง reflash), ตรวจกับหลอดอื่น
 2. **ปรับ exposure/gain จากเว็บ** — ลดรอบ reflash ตอน tune
 3. **Dataset management** — เพิ่มการดูรายการ sample / ลบทีละแถว
 4. **โมเดลทางเลือก** — ถ้าความสัมพันธ์ไม่เป็นเชิงเส้น เปลี่ยนเป็น MLP (interface เดิม)
