@@ -244,22 +244,32 @@ struct LampPreset {
 };
 
 // ---- Reference lamps ---------------------------------------------------
-// The table is intentionally EMPTY for now: the web panel shows
-// "(no lamps yet)" and the on-screen menu shows "(none)", so calibrate by
-// hand (Find peaks -> click a peak -> type its known wavelength).
+// The table below is the single place to register reference lamps: the web
+// panel's Lamp dropdown, Auto match and the on-screen "Lamp preset" row all
+// read it. When the table has no usable entry the web shows
+// "(no lamps yet)" and the menu shows "(none)", so calibrate by hand
+// (Find peaks -> click a peak -> type its known wavelength).
 //
 // TO ADD A LAMP: write its known emission lines in nm, then add one row to
-// LAMP_PRESETS right below. Example:
+// LAMP_PRESETS right below with LAMP_ENTRY (it counts the lines for you).
+// C arrays have no .size(), so LAMP_ENTRY uses sizeof internally:
 //
 //   static const float LAMP_NEON_NM[] = {585.2f, 588.2f, 594.5f,
 //                                        614.3f, 640.2f, 650.7f, 667.8f};
-//   {"Neon", LAMP_NEON_NM, 7},        // name, lines array, number of lines
+//   LAMP_ENTRY("Neon", LAMP_NEON_NM),   // == {"Neon", LAMP_NEON_NM, 7}
+//
+// (std::array gives .size(), but the table would then need .data() and a
+// dynamic initialiser - plain arrays + LAMP_ENTRY keep it a constant table.)
 //
 // A lamp needs at least 2 lines (3+ spread over the range is better);
 // entries with fewer lines are ignored by /cal/lamps, /cal/match and the
 // on-screen "Lamp preset" row.
+static const float LAMP_NM[] = {585.2f, 588.2f, 594.5f, 614.3f, 640.2f, 650.7f, 667.8f};
+
+#define LAMP_ENTRY(name, arr) { name, arr, (int)(sizeof(arr) / sizeof((arr)[0])) }
+
 static const LampPreset LAMP_PRESETS[] = {
-    {"", nullptr, 0},   // placeholder - keeps the table valid while empty
+    LAMP_ENTRY("LAMP", LAMP_NM),
 };
 static const int LAMP_PRESET_COUNT = (int)(sizeof(LAMP_PRESETS) / sizeof(LAMP_PRESETS[0]));
 

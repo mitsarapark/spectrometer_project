@@ -56,7 +56,7 @@ Camera (RGB565 VGA 640x480)
 - [x] On-device inference (dot product) + แสดงผลบน LCD และเว็บ
 - [x] ปุ่ม PREDICT บนจอ (touch) + BOOT สำรอง
 - [x] ปุ่ม **MENU** บนจอ → เมนู calibrate ครบชุดโดยไม่ต้องเปิดเว็บ: axis calibrate, dark frame, flip/auto row order, เลือกหลอด reference (วนด้วยการกดซ้ำ), calibrate wavelength จาก preset, back
-- [x] Wavelength calibration จาก preset หลอด — จับคู่ peak กับเส้นหลอดด้วย affine RANSAC (ไม่ต้องพึ่ง mapping เดิม) ต้องได้ ≥3 row และ span ≥50 nm; สำเร็จแล้วเก็บ NVS `cal` เหมือนทางเว็บ (**ตาราง `LAMP_PRESETS` ตอนนี้ว่าง — เพิ่มหลอดเองภายหลัง**)
+- [x] Wavelength calibration จาก preset หลอด — จับคู่ peak กับเส้นหลอดด้วย affine RANSAC (ไม่ต้องพึ่ง mapping เดิม) ต้องได้ ≥3 row และ span ≥50 nm; สำเร็จแล้วเก็บ NVS `cal` เหมือนทางเว็บ (เพิ่ม/แก้หลอดที่ `LAMP_PRESETS` ด้วย `LAMP_ENTRY("ชื่อ", ARRAY)`, เว้นว่างได้)
 - [x] Auto center-line: fit `x(y)=a*y+b` ตามแนวสเปกตรัม (แก้ tilt/offset), **ไม่ track เอง** — ขยับเฉพาะตอน calibrate
 - [x] Axis calibration (ปุ่มที่สาม/`/calibrate`/serial `c`) → **lock + เก็บ NVS**, `/axis/auto` = fit เฟรมเดียวแล้ว lock
 - [x] แถบ **Axis trim** บนหน้าเว็บ: ขยับ tilt `a` / offset `b` เอง (`/axis/nudge`, `/axis/set`, `/axis/reset`, `/axis/save`) แล้ว lock + เก็บ NVS (หน่วง 1.5 s กันเขียน flash ถี่)
@@ -148,7 +148,7 @@ python train_model.py --csv dataset.csv --model both --unit "%"
 - Axis calibration เก็บใน NVS (`Preferences` namespace `axis`) → คงอยู่ข้าม reboot; ถ้าย้ายแท่น/เปลี่ยนแสงต้อง calibrate ใหม่
 - **ปุ่มกายภาพยังไม่ผูกครบ**: `DARKFRAME_BUTTON_PIN = 0` (BOOT) และ `CAL_BUTTON_PIN = -1`; ต้องตั้งเมื่อรู้ GPIO จริง
 - ใช้ `/calibrate` หรือ serial `c` แทนปุ่ม calibrate ได้
-- Wavelength calibration จากเมนูบนจอ (preset หลอด) ต้องมีเส้นหลอดจริง ≥3 เส้นและกระจาย ≥50 nm ไม่งั้นจะปฏิเสธและคงค่าเดิม; `LAMP_PRESETS` ปัจจุบัน **ว่าง** (มีแต่ placeholder) — calibrate ด้วยหน้าเว็บ (Find peaks → คลิก peak → พิมพ์ nm → Apply) หรือ `/cal/set`; ถ้าต้องการ preset ให้เพิ่มใน `spectrometer/spectrometer.ino` แล้วทั้งเว็บและเมนูบนจอจะเห็นพร้อมกัน
+- Wavelength calibration จากเมนูบนจอ (preset หลอด) ต้องมีเส้นหลอดจริง ≥3 เส้นและกระจาย ≥50 nm ไม่งั้นจะปฏิเสธและคงค่าเดิม; ถ้า `LAMP_PRESETS` ไม่มีหลอดที่ใช้ได้ ให้ calibrate ด้วยหน้าเว็บ (Find peaks → คลิก peak → พิมพ์ nm → Apply) หรือ `/cal/set`; เพิ่มหลอดด้วย `LAMP_ENTRY("Neon", LAMP_NEON_NM)` ใน `spectrometer/spectrometer.ino` (นับจำนวนเส้นให้อัตโนมัติ) แล้วทั้งเว็บและเมนูบนจอจะเห็นพร้อมกัน
 - Auto match บนเว็บเป็น **ข้อเสนอ** ไม่บันทึกเอง: matcher ยอมรับ hypothesis ที่บีบสเปกตรัมได้ (tolerance เป็น row) จึงอาจจับหลอดผิดได้ 3 จุด — ดู `Weak match` / `matched x/y` / `missing` และ marker บนกราฟก่อนกด Apply
 - `/capture` ดึงเฟรมใหม่แยกจาก loop → บางรอบ measurement frame ถูกใช้ไป
 - อัตราเฟรมจำกัดจาก canvas flush + JPEG conversion

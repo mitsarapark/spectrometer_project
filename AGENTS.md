@@ -211,9 +211,9 @@ Axis detection (`spectrum_processing.h`):
 **On-screen calibration menu** (`MENU` button ใน `display.h`, โลจิกใน `spectrometer.ino`):
 ใช้เมื่อเปิดเว็บไม่ได้ — เมนูมี 7 แถว: Axis calibrate / Dark frame / Flip row order / Auto row order /
 Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จะ **ไม่วาดกราฟ** (ยังวัดต่อ)
-- `Lamp preset` แตะซ้ำเพื่อวน preset ที่บรรจุในโค้ด — **ตอนนี้ตารางว่างโดยตั้งใจ**
-  (`LAMP_PRESETS` ใน `spectrometer.ino` มีแค่ placeholder) เมนูจะขึ้น "(none)" / "No lamp preset";
-  เพิ่มหลอดเองได้ที่ตารางนั้น (ดูคอมเมนต์ตัวอย่างเหนือตาราง) แล้วทั้งเมนูบนจอและหน้าเว็บจะเห็นพร้อมกัน
+- `Lamp preset` แตะซ้ำเพื่อวน preset ที่บรรจุในโค้ด (`LAMP_PRESETS` ใน `spectrometer.ino`)
+  — เพิ่มหลอดด้วย `LAMP_ENTRY("Neon", LAMP_NEON_NM)` ซึ่งนับจำนวนเส้นให้เอง (C array ไม่มี `.size()`)
+  ถ้าตารางไม่มีรายการที่ใช้ได้ (เส้น ≥2) เมนูจะขึ้น "(none)" / "No lamp preset"
 - `Calibrate wavelength` = `matchLampLines()` จับคู่เส้นหลอดกับ peak ที่ตรวจได้ โดยลองทุก
   (คู่เส้น × คู่ peak) เป็นสมการ affine row = scale*nm + offset แล้วเลือกสมการที่อธิบายเส้นได้มากสุด
   (RANSAC) — **ไม่ใช้ `pixelToNm()` เดิม** จึง calibrate ได้แม้ mapping ยังเพี้ยน
@@ -366,8 +366,8 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 - เรียงลำดับ row (blue→red) ให้ถูกก่อน calibrate ไม่งั้นจุดจะถูก reject เพราะ nm เรียงกลับด้าน
 - Auto row order ต้องมีทั้งปลายแดง/น้ำเงิน; แหล่ง monochromatic จะคงค่าเดิม (`orientKnown=false`)
 - เมนูบนจอ (preset หลอด) ต้องมีเส้นของหลอดนั้น ≥3 เส้นและ span ≥50 nm; ถ้าไม่ผ่านจะขึ้นข้อความและคงตารางเดิม
-  **ตอนนี้ `LAMP_PRESETS` ว่าง** — calibrate ได้ 2 ทาง: หน้าเว็บ (Find peaks → คลิก peak → พิมพ์ nm → Apply)
-  หรือ `/cal/set`; ถ้าต้องการ preset ให้เพิ่มเองใน `LAMP_PRESETS` (`spectrometer.ino`)
+  ถ้า `LAMP_PRESETS` ไม่มีหลอดที่ใช้ได้ calibrate ได้ 2 ทาง: หน้าเว็บ (Find peaks → คลิก peak → พิมพ์ nm → Apply)
+  หรือ `/cal/set`; เพิ่มหลอดด้วย `LAMP_ENTRY("Neon", LAMP_NEON_NM)` ในตารางนั้น (นับเส้นให้เอง)
 - `/cal/match` เป็นข้อเสนอ (advisory) เท่านั้น: matcher ยอมรับ hypothesis ที่ "บีบ" สเปกตรัมได้ เพราะ tolerance
   เป็น row → เคสหลอดผิด (เช่นเอา Neon ไปจับเส้น Hg) อาจได้ 3 จุดที่ residual ต่ำ; ดู `weak`+`note`
   (matched <60%, span สั้น, หรือ dispersion ต่างจากตารางเดิมเกิน 2 เท่า) และตรวจ marker บนกราฟก่อน Apply
