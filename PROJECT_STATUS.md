@@ -1,6 +1,6 @@
 # PROJECT STATUS — ESP32-S3 Spectrometer
 
-อัปเดตล่าสุด: 2026-11-21
+อัปเดตล่าสุด: 2026-12-01
 
 ## 1. ภาพรวม
 
@@ -23,10 +23,12 @@ Camera (RGB565 VGA 640x480)
    ├─ applyMovingAverage()           smooth window 7
    ├─ combineForDisplay()            ค่าเฉลี่ยเท่ากันทุกช่วงคลื่น (R+G+B)/3
    │
-   ├─ LCD  : drawSpectrum + drawColorBar + drawInfo + MENU/PREDICT buttons
-   │         (MENU → calibration list: axis/dark/order/lamp/wavelength)
-   ├─ Web  : /data (JSON) + /capture (JPEG)
+   ├─ LCD  : drawSpectrum + drawColorBar + drawInfo + MENU/PREDICT/GRAPH buttons
+   │         (MENU → calibration list: axis/dark/order/lamp/wavelength/camera;
+   │          GRAPH → wavelength (nm) หรือ pixel row)
+   ├─ Web  : /data (JSON) + /pixels (JSON 480 px) + /capture (JPEG)
    ├─ CSV  : /record?conc=.. → LittleFS /dataset.csv
+   │         /pixels.csv (480 px + RGB), /calibration.csv, /cal/peaks.csv
    └─ ML   : /dataset.csv → ml/train_model.py → model_weights.h → predictConcentration()
 ```
 
@@ -45,6 +47,8 @@ Camera (RGB565 VGA 640x480)
 - [x] Temporal averaging + moving average
 - [x] แยก R/G/B ตลอด pipeline แล้วรวมด้วยค่าเฉลี่ยเท่ากันเพื่อแสดงผล/บันทึก (Rec.709/Rec.601 เลือกได้แต่เป็น perceptual luma)
 - [x] กราฟ intensity vs wavelength (nm) บน LCD + color bar + peak/max/FPS
+- [x] กราฟที่สอง (pixel row vs intensity 0–255) ทั้งบน LCD และเว็บ; ปุ่ม **GRAPH** บนจอ / serial `g` สลับโหมดกราฟ
+- [x] ปรับกล้องจากเว็บและเมนูบนจอ: exposure, gain, brightness, contrast, saturation, sharpness, denoise, mirror/flip (เก็บ NVS namespace `cam`)
 - [x] WiFi AP (`ITIM-project`) + WebServer
 - [x] หน้าเว็บแสดงกราฟ + ภาพกล้อง + เส้น/แถบแนวตั้งบอกคอลัมน์ที่วัด
 - [x] กราฟเว็บมี overlay ของ calibration: เส้นประต่อ peak (เขียว = กำหนดเส้นแล้ว, เทา = ยังไม่กำหนด, เหลือง = ที่เลือก), สามเหลี่ยมสีเขียวที่จุด cal ที่บันทึกไว้, tooltip row/nm/intensity
@@ -52,6 +56,8 @@ Camera (RGB565 VGA 640x480)
 - [x] Runtime N-point wavelength calibration: หา peak อัตโนมัติ/กรอกจุดเอง (px→nm) แล้ว fit piecewise-linear ผ่านทุกจุด สูงสุด 8 จุด + NVS
 - [x] หน้าเว็บ Wavelength calibration (manual) อยู่ **เหนือกราฟ**: **Find peaks** → คลิก peak (มีเลขกำกับบนกราฟ/ในตาราง) → พิมพ์ nm ของเส้นนั้น → Apply; ถ้ามี preset หลอดจะใช้ **Auto match** (matcher affine RANSAC ตัวเดียวกับเมนูบนจอ, preview + RMS + missed + weak) ได้; sensitivity 4 ระดับ (`/cal/peaks?thr=&prom=&minsep=`)
 - [x] เก็บ dataset CSV ลง flash (LittleFS หรือ FFat ตาม partition) ผ่านเว็บ + ดาวน์โหลด/ล้าง
+- [x] ดาวน์โหลดความเข้มแสงราย pixel (`/pixels.csv`: pixel, nm, R, G, B, intensity) + JSON `/pixels` สำหรับกราฟ pixel
+- [x] บันทึกตาราง wavelength calibration (pixel peak → nm) ลง flash เป็น `/calibration.csv` และแสดงตาราง saved points บนเว็บ + ดาวน์โหลด detected peaks (`/cal/peaks.csv`)
 - [x] Training pipeline (`ml/train_model.py`) แบบ PLSR และ linear (ridge/OLS) + data augmentation + export header เดียวกัน
 - [x] On-device inference (dot product) + แสดงผลบน LCD และเว็บ
 - [x] ปุ่ม PREDICT บนจอ (touch) + BOOT สำรอง
@@ -62,7 +68,7 @@ Camera (RGB565 VGA 640x480)
 - [x] แถบ **Axis trim** บนหน้าเว็บ: ขยับ tilt `a` / offset `b` เอง (`/axis/nudge`, `/axis/set`, `/axis/reset`, `/axis/save`) แล้ว lock + เก็บ NVS (หน่วง 1.5 s กันเขียน flash ถี่)
 - [x] เส้นเหลืองฝังในภาพ `/capture` จากเฟรมเดียวกับที่วัด (ไม่มี overlay ล่าช้าบนเว็บ)
 - [x] Captive portal + mDNS (`http://spectrometer.local`) เข้าเว็บได้ทันทีหลังต่อ WiFi
-- [x] Serial commands: `c` (axis calibrate), `a` (auto align), `d` (dark frame), `p` (predict), `i` (flip row order), `m` (เปิด/ปิดเมนู calibrate บนจอ), `w` (รายงาน calibration + peak)
+- [x] Serial commands: `c` (axis calibrate), `a` (auto align), `d` (dark frame), `p` (predict), `i` (flip row order), `m` (เปิด/ปิดเมนู calibrate บนจอ), `w` (รายงาน calibration + peak), `g` (สลับกราฟ nm/pixel)
 - [x] Auto/สลับลำดับสเปกตรัม: `SPECTRUM_AUTO_ORIENT`, `/spectrum/flip`, `/spectrum/orient`, serial `i` + เก็บลง NVS (`inv`)
 - [x] แยกแสงหักเหข้างแถบหลักออกด้วย half-max midpoint + prediction window (±`AXIS_PRED_WIN`)
 - [x] `fitSpectrumAxis()` ใช้ shear projection (fit เส้นตรงทั้งภาพ: ลองความชัน `a` แล้วเลือกที่ profile คมสุด) + refine รายแถว; ถ้าไม่เจอจะ fallback ไปวิธี walk เดิม (ทดสอบ offline กับเฟรมสังเคราะห์แล้ว ยังไม่ได้ทดสอบบนบอร์ด)
@@ -100,7 +106,8 @@ Camera (RGB565 VGA 640x480)
 | `SPEC_NM_MIN/MAX` | 380 / 700 nm | clamp ผล `pixelToNm()` |
 | `MANUAL_EXPOSURE` | 300 | ต้อง tune กับแสงจริง |
 | `MANUAL_GAIN` | 0 | ต้อง tune กับแสงจริง |
-| `DISPLAY_MAX_INTENSITY` | 300 | สเกลจอ (ไม่ใช่ clamp ข้อมูล) |
+| `DISPLAY_MAX_INTENSITY` | 300 | สเกลจอโหมด wavelength (ไม่ใช่ clamp ข้อมูล) |
+| `PIXEL_GRAPH_MAX` | 255 | สเกลแกน Y โหมด pixel (display-only) |
 | `TOUCH_I2C_ADDR` | 0x3B | AXS15231B touch |
 | `DARKFRAME_HOLD_MS` | 1500 | กด BOOT ค้างเพื่อ dark frame (ในเมนู = รันรายการที่ไฮไลต์) |
 | `LAMP_TOL_ROWS` | 4.0 | ระยะ row ที่ยอมรับตอนจับคู่เส้นหลอด reference |
@@ -165,11 +172,10 @@ python train_model.py --csv dataset.csv --model both --unit "%"
 ## 9. Roadmap
 
 1. **Calibration จริง** — Find peaks → คลิก peak → พิมพ์ nm (หรือเพิ่ม preset หลอดแล้วใช้ Auto match) แล้ว Apply (NVS, ไม่ต้อง reflash), ตรวจกับหลอดอื่น
-2. **ปรับ exposure/gain จากเว็บ** — ลดรอบ reflash ตอน tune
-3. **Dataset management** — เพิ่มการดูรายการ sample / ลบทีละแถว
-4. **โมเดลทางเลือก** — ถ้าความสัมพันธ์ไม่เป็นเชิงเส้น เปลี่ยนเป็น MLP (interface เดิม)
-5. **บันทึกผลอัตโนมัติ** — log prediction พร้อม timestamp
-6. **Fe analysis** — ต่อยอดจากข้อมูล R/G/B ที่แยกไว้
+2. **Dataset management** — เพิ่มการดูรายการ sample / ลบทีละแถว
+3. **โมเดลทางเลือก** — ถ้าความสัมพันธ์ไม่เป็นเชิงเส้น เปลี่ยนเป็น MLP (interface เดิม)
+4. **บันทึกผลอัตโนมัติ** — log prediction พร้อม timestamp
+5. **Fe analysis** — ต่อยอดจากข้อมูล R/G/B ที่แยกไว้
 
 ## 10. ประวัติการเปลี่ยนโครงสร้าง
 
@@ -187,3 +193,4 @@ python train_model.py --csv dataset.csv --model both --unit "%"
 - เว็บกราฟเปลี่ยนเป็น bin average 160 จุด; dark frame หารด้วยจำนวนเฟรมที่สำเร็จจริง
 - เพิ่ม runtime N-point wavelength calibration (peak finder + manual point + NVS `cal`) และกราฟใช้ mapping เดียวกับ firmware
 - เพิ่มเมนู calibrate บนจอ (ปุ่ม MENU, touch หรือ BOOT navigate) พร้อม preset หลอด reference + matcher แบบ affine RANSAC — calibrate ได้แม้เปิดเว็บไม่ได้
+- เพิ่มกราฟ pixel vs intensity (ปุ่ม GRAPH/serial `g`) ทั้ง LCD/เว็บ, ปรับกล้องจากเว็บ + หน้า CAMERA บนจอ (NVS `cam`), `/pixels` + `/pixels.csv`, และบันทึก/ดาวน์โหลด `/calibration.csv` + `/cal/peaks.csv`

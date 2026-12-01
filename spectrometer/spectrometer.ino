@@ -198,6 +198,32 @@ Arduino_Canvas *gfx = new Arduino_Canvas(320, 480, g, 0, 0, ROTATION);
 // on-screen warning that appears when a real value exceeds this).
 #define DISPLAY_MAX_INTENSITY  300.0f
 
+// Graph mode for the LCD: 0 = wavelength (nm) on x, 1 = pixel row on x.
+// The GRAPH button in the top strip toggles it at runtime.
+int graphMode = 0;
+
+// Camera settings applied to the sensor and persisted in NVS. The web
+// panel and the on-screen CAMERA menu both edit these values.
+struct CameraSettings {
+    int exposure;    // aec_value
+    int gain;        // agc_gain
+    int brightness;  // -2..2
+    int contrast;    // -2..2
+    int saturation;  // -2..2
+    int sharpness;   // -2..2
+    int denoise;     // 0..6
+    int hmirror;     // 0/1
+    int vflip;       // 0/1
+};
+
+CameraSettings camSettings = {
+    MANUAL_EXPOSURE, MANUAL_GAIN, 0, 0, 0, -2, 0, 0, 0
+};
+
+// Deferred NVS write for camera changes (a burst of taps costs one write).
+bool          camSavePending = false;
+unsigned long camSaveAt      = 0;
+
 // The x-axis is wavelength in nm via the 2-point calibration above
 // (placeholder until real reference lines are measured). Colors are
 // cosmetic (see wavelengthToRGB()).
@@ -214,6 +240,7 @@ const char* password = "itimsarapark";
 WebServer server(80);
 DNSServer dnsServer;
 Preferences axisPrefs;
+Preferences camPrefs;
 // Diagnostic listener: tells us when a browser tries HTTPS (port 443)
 // instead of plain HTTP, which is a common reason "the page never loads".
 WiFiServer httpsProbe(443);
@@ -264,7 +291,7 @@ struct LampPreset {
 // A lamp needs at least 2 lines (3+ spread over the range is better);
 // entries with fewer lines are ignored by /cal/lamps, /cal/match and the
 // on-screen "Lamp preset" row.
-static const float LAMP_NM[] = {585.2f, 588.2f, 594.5f, 614.3f, 640.2f, 650.7f, 667.8f};
+static const float LAMP_NM[] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
 #define LAMP_ENTRY(name, arr) { name, arr, (int)(sizeof(arr) / sizeof((arr)[0])) }
 
@@ -326,6 +353,10 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
 .box h3 { margin: 0 0 8px 0; color: #ffaa00; font-size: 13px; text-transform: uppercase; }
 .box div { font-size: 22px; color: #fff; font-weight: bold; }
 #spectrumCanvas { background: #000; border: 1px solid #333; width: 100%; height: 300px; display: block; margin-bottom: 20px; border-radius: 4px; }
+#pixelCanvas { background: #000; border: 1px solid #333; width: 100%; height: 280px; display: block; margin-bottom: 20px; border-radius: 4px; }
+#calSavedTable { margin-top: 8px; }
+#calSavedTable .srow { display: flex; gap: 12px; padding: 3px 6px; border-bottom: 1px solid #1d2b36; font-size: 12px; color: #cfe6f5; }
+#calSavedTable .srow span:first-child { color: #00ff88; font-weight: bold; min-width: 60px; }
 .cam-box { background: #151520; padding: 15px; border-radius: 8px; position: relative; }
 .cam-box h3 { margin: 0 0 10px 0; color: #00ff88; }
 .cam-wrap { position: relative; max-width: 640px; }
@@ -378,6 +409,12 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
     <button id="applyCalBtn">Apply calibration</button>
   </div>
   <div id="peakTable"></div>
+  <div class="status" id="calSaved">Saved calibration points: --</div>
+  <div id="calSavedTable"></div>
+  <div class="row" style="margin-top:8px">
+    <a href="/calibration.csv"><button>Download saved points (CSV)</button></a>
+    <a href="/cal/peaks.csv"><button>Download detected peaks (CSV)</button></a>
+  </div>
   <div class="row" style="margin-top:8px">
     <label>Manual</label>
     <input id="calPxInput" type="number" step="0.1" placeholder="row (px)" style="width:110px">
@@ -388,12 +425,51 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
   <div class="status" id="calMsg">Press Find peaks, then click a peak in the graph below and type its known wavelength (nm). The number on each marker is the same index as in the list. Assign at least 2 points (3+ lines spread across the graph is better), then press Apply. Points are stored in flash.</div>
 </div>
 <canvas id="spectrumCanvas" width="640" height="300"></canvas>
+<div class="cam-box" style="margin-top:0">
+  <h3>Pixel intensity (0-255)</h3>
+  <div class="status" id="pxStatus">pixel: --</div>
+  <div class="row" style="margin-bottom:10px">
+    <a href="/pixels.csv"><button>Download pixel CSV (480 px)</button></a>
+  </div>
+  <canvas id="pixelCanvas" width="640" height="280"></canvas>
+</div>
 <div class="cam-box">
   <h3>ðŸ“· Camera Snapshot</h3>
   <div class="cam-wrap">
     <img id="camImg" src="/capture" alt="Camera">
   </div>
   <div class="status" id="axisStatus">Auto-refreshes every 1 second. Yellow line = measured center, thin edges = averaged columns.</div>
+</div>
+<div class="cam-box" style="margin-top:20px">
+  <h3>Camera controls</h3>
+  <div class="row">
+    <label>Exposure</label>
+    <input id="camExp" type="number" min="0" max="1200" step="10" style="width:90px">
+    <label>Gain</label>
+    <input id="camGain" type="number" min="0" max="30" step="1" style="width:70px">
+  </div>
+  <div class="row" style="margin-top:8px">
+    <label>Brightness</label>
+    <input id="camBri" type="number" min="-2" max="2" step="1" style="width:70px">
+    <label>Contrast</label>
+    <input id="camCon" type="number" min="-2" max="2" step="1" style="width:70px">
+    <label>Saturation</label>
+    <input id="camSat" type="number" min="0" max="2" step="1" style="width:70px">
+  </div>
+  <div class="row" style="margin-top:8px">
+    <label>Sharpness</label>
+    <input id="camSha" type="number" min="-2" max="2" step="1" style="width:70px">
+    <label>Denoise</label>
+    <input id="camDen" type="number" min="0" max="6" step="1" style="width:70px">
+    <label><input id="camHm" type="checkbox"> Mirror</label>
+    <label><input id="camVf" type="checkbox"> V-flip</label>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button id="camApplyBtn">Apply camera</button>
+    <button id="camResetBtn">Reset camera</button>
+    <button id="camRefreshBtn">Refresh</button>
+  </div>
+  <div class="status" id="camStatus">--</div>
 </div>
 <div class="cam-box" style="margin-top:20px">
   <h3>Axis trim (tilt / shift)</h3>
@@ -660,6 +736,208 @@ function drawSpectrum(data, scale, nmStart, nmEnd) {
     }
 }
 
+// ---- Per-pixel graph (x = row 0..479, y = intensity 0..255) ----------
+const pixelCanvas = document.getElementById('pixelCanvas');
+const pctx = pixelCanvas.getContext('2d');
+let pixelData = [];
+let pixelScale = 255;
+let pixelPeak = -1;
+let pixelPeakNm = 0;
+
+function drawPixelGraph() {
+    const W = pixelCanvas.width, H = pixelCanvas.height;
+    const left = 45, right = W - 10, top = 10, bottom = H - 30;
+    const gw = right - left, gh = bottom - top;
+    const scale = pixelScale > 0 ? pixelScale : 255;
+
+    pctx.fillStyle = '#000';
+    pctx.fillRect(0, 0, W, H);
+
+    pctx.strokeStyle = '#333';
+    pctx.lineWidth = 1;
+    for (let i = 0; i <= 5; i++) {
+        const y = bottom - (i * gh / 5);
+        pctx.beginPath(); pctx.moveTo(left, y); pctx.lineTo(right, y); pctx.stroke();
+    }
+    for (let i = 0; i <= 8; i++) {
+        const x = left + (i * gw / 8);
+        pctx.beginPath(); pctx.moveTo(x, top); pctx.lineTo(x, bottom); pctx.stroke();
+    }
+
+    pctx.strokeStyle = '#fff';
+    pctx.lineWidth = 1.5;
+    pctx.strokeRect(left, top, gw, gh);
+
+    pctx.fillStyle = '#888';
+    pctx.font = '11px Arial';
+    pctx.textAlign = 'right';
+    for (let i = 0; i <= 5; i++) {
+        const val = Math.round(i * scale / 5);
+        const y = bottom - (i * gh / 5);
+        pctx.fillText(val, left - 5, y + 4);
+    }
+
+    const n = pixelData.length;
+    pctx.textAlign = 'center';
+    for (let i = 0; i <= 8; i++) {
+        const x = left + (i * gw / 8);
+        const px = (n > 1) ? Math.round((i / 8) * (n - 1)) : 0;
+        pctx.fillText(px, x, bottom + 15);
+    }
+    pctx.fillText('Pixel (row)', left + gw / 2, bottom + 27);
+
+    if (n < 2) return;
+
+    pctx.strokeStyle = '#00d4ff';
+    pctx.lineWidth = 2;
+    pctx.beginPath();
+    for (let i = 0; i < n; i++) {
+        const x = left + (i / (n - 1)) * gw;
+        const norm = Math.min(1, Math.max(0, pixelData[i] / scale));
+        const y = bottom - norm * gh;
+        if (i === 0) pctx.moveTo(x, y); else pctx.lineTo(x, y);
+    }
+    pctx.stroke();
+
+    if (pixelPeak >= 0 && pixelPeak < n) {
+        const x = left + (pixelPeak / (n - 1)) * gw;
+        const norm = Math.min(1, Math.max(0, pixelData[pixelPeak] / scale));
+        const y = bottom - norm * gh;
+
+        pctx.setLineDash([3, 3]);
+        pctx.strokeStyle = '#ffdd00';
+        pctx.lineWidth = 1;
+        pctx.beginPath(); pctx.moveTo(x, top); pctx.lineTo(x, bottom); pctx.stroke();
+        pctx.setLineDash([]);
+
+        pctx.fillStyle = '#ffdd00';
+        pctx.beginPath(); pctx.arc(x, y, 4, 0, Math.PI * 2); pctx.fill();
+        pctx.font = '11px Arial';
+        pctx.textAlign = 'left';
+        pctx.fillText('peak px ' + pixelPeak + '  ' + pixelPeakNm.toFixed(0) + ' nm',
+                      Math.min(x + 8, right - 150), top + 14);
+    }
+}
+
+async function updatePixels() {
+    try {
+        const r = await fetch('/pixels?t=' + Date.now());
+        const j = await r.json();
+        if (!j.ok) return;
+        pixelData = j.data || [];
+        pixelScale = j.scale || 255;
+        pixelPeak = (typeof j.peakPx === 'number') ? j.peakPx : -1;
+        pixelPeakNm = j.peakNm || 0;
+        document.getElementById('pxStatus').textContent =
+            'pixels: ' + (j.len || pixelData.length) + ' | peak: px ' + pixelPeak +
+            ' (' + pixelPeakNm.toFixed(0) + ' nm) | y 0-' + pixelScale;
+        drawPixelGraph();
+    } catch (e) {
+        document.getElementById('pxStatus').textContent = 'pixel data unavailable';
+    }
+}
+
+// ---- Saved calibration points (pixel peak -> wavelength) ------------
+let savedCalSig = '';
+function renderSavedCal(points) {
+    const box = document.getElementById('calSavedTable');
+    const el = document.getElementById('calSaved');
+    box.innerHTML = '';
+    if (!points || points.length === 0) {
+        el.textContent = 'Saved calibration points: none (default 2-point mapping)';
+        return;
+    }
+    el.textContent = 'Saved calibration points: ' + points.length;
+    points.forEach(function (p, i) {
+        const row = document.createElement('div');
+        row.className = 'srow';
+        const idx = document.createElement('span');
+        idx.textContent = '#' + (i + 1);
+        const txt = document.createElement('span');
+        txt.textContent = 'pixel peak ' + p[0].toFixed(2) +
+                          '  ->  ' + p[1].toFixed(1) + ' nm';
+        row.appendChild(idx);
+        row.appendChild(txt);
+        box.appendChild(row);
+    });
+}
+
+// ---- Camera controls -------------------------------------------------
+function setCamFields(j) {
+    document.getElementById('camExp').value = j.exposure;
+    document.getElementById('camGain').value = j.gain;
+    document.getElementById('camBri').value = j.brightness;
+    document.getElementById('camCon').value = j.contrast;
+    document.getElementById('camSat').value = j.saturation;
+    document.getElementById('camSha').value = j.sharpness;
+    document.getElementById('camDen').value = j.denoise;
+    document.getElementById('camHm').checked = !!j.hmirror;
+    document.getElementById('camVf').checked = !!j.vflip;
+    const el = document.getElementById('camStatus');
+    el.textContent = 'exposure ' + j.exposure + ', gain ' + j.gain +
+                     ' (stored in flash)';
+    el.style.color = '#00ff88';
+}
+
+async function loadCamSettings() {
+    try {
+        const r = await fetch('/cam?t=' + Date.now());
+        const j = await r.json();
+        if (j.ok) setCamFields(j);
+    } catch (e) {
+        document.getElementById('camStatus').textContent = 'camera settings unavailable';
+        document.getElementById('camStatus').style.color = '#ff4444';
+    }
+}
+
+function camQuery() {
+    const q = new URLSearchParams();
+    q.set('exposure', document.getElementById('camExp').value);
+    q.set('gain', document.getElementById('camGain').value);
+    q.set('brightness', document.getElementById('camBri').value);
+    q.set('contrast', document.getElementById('camCon').value);
+    q.set('saturation', document.getElementById('camSat').value);
+    q.set('sharpness', document.getElementById('camSha').value);
+    q.set('denoise', document.getElementById('camDen').value);
+    q.set('hmirror', document.getElementById('camHm').checked ? '1' : '0');
+    q.set('vflip', document.getElementById('camVf').checked ? '1' : '0');
+    return q.toString();
+}
+
+async function applyCamSettings() {
+    const el = document.getElementById('camStatus');
+    el.textContent = 'applying camera settings...';
+    el.style.color = '#ffaa00';
+    try {
+        const r = await fetch('/cam/set?' + camQuery());
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.err || 'failed');
+        setCamFields(j);
+    } catch (e) {
+        el.textContent = 'camera apply failed: ' + e.message;
+        el.style.color = '#ff4444';
+    }
+}
+
+async function resetCamSettings() {
+    const el = document.getElementById('camStatus');
+    el.textContent = 'resetting camera...';
+    el.style.color = '#ffaa00';
+    try {
+        const r = await fetch('/cam/reset');
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.err || 'failed');
+        setCamFields(j);
+    } catch (e) {
+        el.textContent = 'camera reset failed: ' + e.message;
+        el.style.color = '#ff4444';
+    }
+}
+
+document.getElementById('camApplyBtn').addEventListener('click', applyCamSettings);
+document.getElementById('camResetBtn').addEventListener('click', resetCamSettings);
+document.getElementById('camRefreshBtn').addEventListener('click', loadCamSettings);
+
 async function update() {
     try {
         const r=await fetch('/data');
@@ -697,6 +975,11 @@ async function update() {
         calPoints = j.calPoints || [];
         curNmStart = j.nmStart;
         curNmEnd = j.nmEnd;
+        const savedSig = JSON.stringify(calPoints);
+        if (savedSig !== savedCalSig) {
+            savedCalSig = savedSig;
+            renderSavedCal(calPoints);
+        }
         lastSpec = j.spectrum;
         lastScale = j.scale;
         drawSpectrum(j.spectrum, j.scale, j.nmStart, j.nmEnd);
@@ -1362,8 +1645,11 @@ function updateCam() {
 
 setInterval(update,500);
 setInterval(updateCam,1000);
+setInterval(updatePixels,1000);
 loadLamps();
+loadCamSettings();
 update();
+updatePixels();
 </script>
 </body></html>
 )rawliteral";
@@ -1371,6 +1657,63 @@ update();
 // ============================================================
 // CAMERA INITIALIZATION (MANUAL / FIXED SETTINGS)
 // ============================================================
+static int clampInt(int v, int lo, int hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+// Load the last camera settings from NVS (called before initCamera so the
+// sensor starts with the user's values instead of the compile-time ones).
+void loadCameraSettings() {
+    camPrefs.begin("cam", true);
+    if (camPrefs.isKey("exp")) {
+        camSettings.exposure   = clampInt(camPrefs.getInt("exp",  MANUAL_EXPOSURE), 0, 1200);
+        camSettings.gain       = clampInt(camPrefs.getInt("gain", MANUAL_GAIN), 0, 30);
+        camSettings.brightness = clampInt(camPrefs.getInt("bri",  0), -2, 2);
+        camSettings.contrast   = clampInt(camPrefs.getInt("con",  0), -2, 2);
+        camSettings.saturation = clampInt(camPrefs.getInt("sat",  0), 0, 2);
+        camSettings.sharpness  = clampInt(camPrefs.getInt("sha", -2), -2, 2);
+        camSettings.denoise    = clampInt(camPrefs.getInt("den",  0), 0, 6);
+        camSettings.hmirror    = clampInt(camPrefs.getInt("hm",   0), 0, 1);
+        camSettings.vflip      = clampInt(camPrefs.getInt("vf",   0), 0, 1);
+    }
+    camPrefs.end();
+}
+
+void saveCameraSettings() {
+    camPrefs.begin("cam", false);
+    camPrefs.putInt("exp",  camSettings.exposure);
+    camPrefs.putInt("gain", camSettings.gain);
+    camPrefs.putInt("bri",  camSettings.brightness);
+    camPrefs.putInt("con",  camSettings.contrast);
+    camPrefs.putInt("sat",  camSettings.saturation);
+    camPrefs.putInt("sha",  camSettings.sharpness);
+    camPrefs.putInt("den",  camSettings.denoise);
+    camPrefs.putInt("hm",   camSettings.hmirror);
+    camPrefs.putInt("vf",   camSettings.vflip);
+    camPrefs.end();
+}
+
+// Push the current settings to the sensor. Saturation stays >= 0: the ISP
+// pulls R/G/B towards grey at negative values, which blurs the spectral
+// channels together (see the note in initCamera).
+bool applyCameraSettings() {
+    sensor_t *s = esp_camera_sensor_get();
+    if (s == NULL) return false;
+
+    s->set_brightness(s, camSettings.brightness);
+    s->set_contrast(s, camSettings.contrast);
+    s->set_saturation(s, camSettings.saturation);
+    s->set_sharpness(s, camSettings.sharpness);
+    s->set_denoise(s, camSettings.denoise);
+
+    s->set_aec_value(s, camSettings.exposure);
+    s->set_agc_gain(s, camSettings.gain);
+
+    s->set_hmirror(s, camSettings.hmirror);
+    s->set_vflip(s, camSettings.vflip);
+    return true;
+}
+
 bool initCamera() {
     camera_config_t config;
     config.ledc_channel = LEDC_CHANNEL_0;
@@ -1419,26 +1762,17 @@ bool initCamera() {
     s->set_awb_gain(s, 0);
     s->set_wb_mode(s, 0);
 
-    s->set_brightness(s, 0);
-    s->set_contrast(s, 0);
-    // 0, not -2: negative saturation mixes R/G/B (the ISP pulls every
-    // pixel towards grey), which blurs the spectral channels together.
-    // Colour purity matters more than a "natural" photo here.
-    s->set_saturation(s, 0);
-    s->set_sharpness(s, -2);
-    s->set_denoise(s, 0);
-
-    s->set_aec_value(s, MANUAL_EXPOSURE);
-    s->set_agc_gain(s, MANUAL_GAIN);
-
     s->set_bpc(s, 0);
     s->set_wpc(s, 0);
     s->set_lenc(s, 0);
 
-    s->set_hmirror(s, 0);
-    s->set_vflip(s, 0);
+    // Apply the values loaded from NVS (or the compile-time defaults on
+    // first boot). This includes exposure, gain, brightness, contrast,
+    // saturation, sharpness, denoise and mirror/flip.
+    applyCameraSettings();
 
-    Serial.println("Camera initialized (MANUAL mode)");
+    Serial.printf("Camera initialized (MANUAL): exposure=%d gain=%d\n",
+                  camSettings.exposure, camSettings.gain);
     return true;
 }
 
@@ -1597,6 +1931,162 @@ void handleCapture() {
 }
 
 // ============================================================
+// CAMERA SETTINGS ENDPOINTS
+// ============================================================
+static void sendCameraJson(bool ok, const char *err) {
+    String out = "{\"ok\":";
+    out += ok ? "true" : "false";
+    out += ",\"exposure\":";
+    out += String(camSettings.exposure);
+    out += ",\"gain\":";
+    out += String(camSettings.gain);
+    out += ",\"brightness\":";
+    out += String(camSettings.brightness);
+    out += ",\"contrast\":";
+    out += String(camSettings.contrast);
+    out += ",\"saturation\":";
+    out += String(camSettings.saturation);
+    out += ",\"sharpness\":";
+    out += String(camSettings.sharpness);
+    out += ",\"denoise\":";
+    out += String(camSettings.denoise);
+    out += ",\"hmirror\":";
+    out += String(camSettings.hmirror);
+    out += ",\"vflip\":";
+    out += String(camSettings.vflip);
+    if (err != nullptr) {
+        out += ",\"err\":\"";
+        out += err;
+        out += "\"";
+    }
+    out += "}";
+    server.send(ok ? 200 : 400, "application/json", out);
+}
+
+void handleCamGet() {
+    sendCameraJson(true, nullptr);
+}
+
+// /cam/set?exposure=300&gain=0&brightness=0&contrast=0&saturation=0
+//          &sharpness=-2&denoise=0&hmirror=0&vflip=0
+// Only the supplied arguments change. Values are clamped to the sensor
+// ranges and persisted immediately (the web panel applies on button press,
+// not on every slider move).
+void handleCamSet() {
+    if (server.hasArg("exposure")) {
+        camSettings.exposure = clampInt(server.arg("exposure").toInt(), 0, 1200);
+    }
+    if (server.hasArg("gain")) {
+        camSettings.gain = clampInt(server.arg("gain").toInt(), 0, 30);
+    }
+    if (server.hasArg("brightness")) {
+        camSettings.brightness = clampInt(server.arg("brightness").toInt(), -2, 2);
+    }
+    if (server.hasArg("contrast")) {
+        camSettings.contrast = clampInt(server.arg("contrast").toInt(), -2, 2);
+    }
+    if (server.hasArg("saturation")) {
+        // Keep >= 0: negative values mix R/G/B in the ISP.
+        camSettings.saturation = clampInt(server.arg("saturation").toInt(), 0, 2);
+    }
+    if (server.hasArg("sharpness")) {
+        camSettings.sharpness = clampInt(server.arg("sharpness").toInt(), -2, 2);
+    }
+    if (server.hasArg("denoise")) {
+        camSettings.denoise = clampInt(server.arg("denoise").toInt(), 0, 6);
+    }
+    if (server.hasArg("hmirror")) {
+        camSettings.hmirror = clampInt(server.arg("hmirror").toInt(), 0, 1);
+    }
+    if (server.hasArg("vflip")) {
+        camSettings.vflip = clampInt(server.arg("vflip").toInt(), 0, 1);
+    }
+
+    if (!applyCameraSettings()) {
+        sendCameraJson(false, "camera sensor not ready");
+        return;
+    }
+    saveCameraSettings();
+    Serial.printf("Camera set: exp=%d gain=%d bri=%d con=%d sat=%d sha=%d den=%d\n",
+                  camSettings.exposure, camSettings.gain, camSettings.brightness,
+                  camSettings.contrast, camSettings.saturation,
+                  camSettings.sharpness, camSettings.denoise);
+    sendCameraJson(true, nullptr);
+}
+
+void handleCamReset() {
+    camSettings.exposure   = MANUAL_EXPOSURE;
+    camSettings.gain       = MANUAL_GAIN;
+    camSettings.brightness = 0;
+    camSettings.contrast   = 0;
+    camSettings.saturation = 0;
+    camSettings.sharpness  = -2;
+    camSettings.denoise    = 0;
+    camSettings.hmirror    = 0;
+    camSettings.vflip      = 0;
+    applyCameraSettings();
+    saveCameraSettings();
+    Serial.println("Camera settings reset to defaults");
+    sendCameraJson(true, nullptr);
+}
+
+// ============================================================
+// PER-PIXEL SPECTRUM ENDPOINTS
+// ============================================================
+// Full-resolution combined intensity, one value per extracted row
+// (SPECTRUM_LEN = 480). /data stays binned at WEB_SPECTRUM_POINTS for the
+// fast wavelength plot; this endpoint feeds the pixel graph and the CSV
+// snapshot without changing the dataset/model grid.
+void handlePixels() {
+    int peak = 0;
+    float peakVal = 0.0f;
+    for (int i = 0; i < SPECTRUM_LEN; i++) {
+        if (spectrumCombined[i] > peakVal) {
+            peakVal = spectrumCombined[i];
+            peak = i;
+        }
+    }
+
+    String out;
+    out.reserve(SPECTRUM_LEN * 6 + 96);
+    out = "{\"ok\":true,\"len\":";
+    out += String(SPECTRUM_LEN);
+    out += ",\"scale\":";
+    out += String((int)PIXEL_GRAPH_MAX);
+    out += ",\"peakPx\":";
+    out += String(peak);
+    out += ",\"peakNm\":";
+    out += String(pixelToNm((float)peak), 1);
+    out += ",\"data\":[";
+    for (int i = 0; i < SPECTRUM_LEN; i++) {
+        if (i > 0) out += ",";
+        out += String(spectrumCombined[i], 1);
+    }
+    out += "]}";
+    server.send(200, "application/json", out);
+}
+
+// Download a snapshot of every pixel: row, wavelength, the three raw
+// channels and the combined intensity used by the graph/model.
+void handlePixelsCsv() {
+    server.sendHeader("Content-Disposition",
+                      "attachment; filename=\"pixels.csv\"");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/csv", "");
+    server.sendContent("pixel,wavelength_nm,r,g,b,intensity\n");
+
+    for (int i = 0; i < SPECTRUM_LEN; i++) {
+        char buf[96];
+        snprintf(buf, sizeof(buf), "%.0f,%.1f,%.1f,%.1f,%.1f,%.1f\n",
+                 (double)i, (double)pixelToNm((float)i),
+                 (double)spectrumSmoothR[i], (double)spectrumSmoothG[i],
+                 (double)spectrumSmoothB[i], (double)spectrumCombined[i]);
+        server.sendContent(buf);
+    }
+    server.sendContent("");
+}
+
+// ============================================================
 // DATASET ENDPOINTS
 // ============================================================
 void handleRecord() {
@@ -1741,6 +2231,11 @@ void saveWavelengthCalibration() {
         calPrefs.putFloat(CAL_NM_KEYS[i], calPointNm[i]);
     }
     calPrefs.end();
+
+    // Mirror the pixel-peak -> wavelength table to flash so it can be
+    // downloaded later as /calibration.csv (datasetFS is null when no
+    // data partition exists; the endpoint then rebuilds it on the fly).
+    writeCalibrationRecord(calPointPx, calPointNm, calPointCount);
 }
 
 // Orientation detection needs a line that actually follows the band.
@@ -2147,6 +2642,61 @@ void handleCalReset() {
     sendCalibrationJson(true, nullptr);
 }
 
+// Download the saved calibration table: one row per measured pixel peak
+// and its assigned wavelength. The same table is mirrored to flash as
+// /calibration.csv whenever the calibration is saved.
+void handleCalibrationCsv() {
+    server.sendHeader("Content-Disposition",
+                      "attachment; filename=\"calibration.csv\"");
+
+    if (datasetFS != nullptr) {
+        fs::File f = datasetFS->open(CAL_RECORD_PATH, FILE_READ);
+        if (f) {
+            server.streamFile(f, "text/csv");
+            f.close();
+            return;
+        }
+    }
+
+    // No stored record yet (default 2-point mapping): emit the live table.
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/csv", "");
+    server.sendContent("pixel,wavelength_nm\n");
+    for (int i = 0; i < calPointCount; i++) {
+        char buf[48];
+        snprintf(buf, sizeof(buf), "%.2f,%.1f\n",
+                 (double)calPointPx[i], (double)calPointNm[i]);
+        server.sendContent(buf);
+    }
+    server.sendContent("");
+}
+
+// Download the peaks the peak finder currently detects: pixel position,
+// wavelength from the active calibration, intensity and prominence.
+void handleCalPeaksCsv() {
+    float thr, prom;
+    int minsep, maxp;
+    parsePeakParams(thr, prom, minsep, maxp);
+
+    SpectrumPeak peaks[16];
+    const int n = findSpectrumPeaksEx(spectrumCombined, SPECTRUM_LEN, peaks,
+                                      maxp, thr, prom, minsep);
+
+    server.sendHeader("Content-Disposition",
+                      "attachment; filename=\"calibration_peaks.csv\"");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/csv", "");
+    server.sendContent("pixel,wavelength_nm,intensity,prominence\n");
+    for (int i = 0; i < n; i++) {
+        char buf[80];
+        snprintf(buf, sizeof(buf), "%.2f,%.1f,%.1f,%.1f\n",
+                 (double)peaks[i].pos, (double)pixelToNm(peaks[i].pos),
+                 (double)peaks[i].value, (double)peaks[i].prominence);
+        server.sendContent(buf);
+    }
+    server.sendContent("");
+}
+
 void handleCalibrate() {
     bool ok = runAxisCalibration();
     String out = "{\"ok\":";
@@ -2326,6 +2876,7 @@ void setup() {
     }
 
     // Init Camera
+    loadCameraSettings();
     if (!initCamera()) {
         gfx->setCursor(10, 50);
         gfx->setTextColor(RED);
@@ -2393,6 +2944,13 @@ void setup() {
     server.on("/cal/match", HTTP_GET, handleCalMatch);
     server.on("/cal/set", HTTP_GET, handleCalSet);
     server.on("/cal/reset", HTTP_GET, handleCalReset);
+    server.on("/calibration.csv", HTTP_GET, handleCalibrationCsv);
+    server.on("/cal/peaks.csv", HTTP_GET, handleCalPeaksCsv);
+    server.on("/pixels", HTTP_GET, handlePixels);
+    server.on("/pixels.csv", HTTP_GET, handlePixelsCsv);
+    server.on("/cam", HTTP_GET, handleCamGet);
+    server.on("/cam/set", HTTP_GET, handleCamSet);
+    server.on("/cam/reset", HTTP_GET, handleCamReset);
     server.on("/ping", HTTP_GET, []() {
         server.send(200, "text/plain", "pong");
     });
@@ -2439,10 +2997,11 @@ void setup() {
     drawColorBar();
     drawPredictButton(false);
     drawFuncButton(false);
+    drawGraphButton(false);
     gfx->flush();
 
     Serial.println("Setup complete. Starting capture...");
-    Serial.println("Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align, i=flip spectrum order, m=calibration menu, w=wavelength peaks");
+    Serial.println("Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align, i=flip spectrum order, m=calibration menu, w=wavelength peaks, g=graph mode");
 }
 
 // ============================================================
@@ -2599,9 +3158,14 @@ void runDarkFrame() {
 // there about the Arduino prototype generator.)
 
 bool menuOpen = false;
+int menuPage = 0;                  // 0 = calibration, 1 = camera settings
 int lampPresetIndex = 0;
 int menuSel = -1;                 // BOOT-button highlight (-1 = none)
 char menuStatus[72] = "";
+
+static int menuRowCount() {
+    return (menuPage == 1) ? MENU_ROW_COUNT_CAM : MENU_ROW_COUNT_CAL;
+}
 
 // Match the preset lines to detected peaks without trusting the current
 // mapping: every (line pair, peak pair) hypothesis gives an affine
@@ -2767,12 +3331,13 @@ static void drawMenu() {
     drawMenuScreen(lampPresetAvailable(lampPresetIndex)
                        ? LAMP_PRESETS[lampPresetIndex].name
                        : "(none)",
-                   menuStatus, menuSel);
+                   menuStatus, menuSel, menuPage);
     gfx->flush();
 }
 
 static void openMenu() {
     menuOpen = true;
+    menuPage = 0;
     menuSel = -1;
     menuStatus[0] = '\0';
     drawMenu();
@@ -2780,16 +3345,85 @@ static void openMenu() {
 
 static void closeMenu() {
     menuOpen = false;
+    menuPage = 0;
     gfx->fillScreen(BLACK);
     drawAxes();
     drawColorBar();
     drawPredictButton(false);
     drawFuncButton(false);
+    drawGraphButton(false);
     gfx->flush();
     lastFrameTime = millis();
 }
 
+// GRAPH button: switch the LCD plot between wavelength and pixel row.
+// The axes/labels sit outside the graph interior, so clear the whole
+// screen and rebuild the frame; the next loop pass draws the curve.
+static void toggleGraphMode() {
+    graphMode = (graphMode == 0) ? 1 : 0;
+    gfx->fillScreen(BLACK);
+    drawAxes();
+    drawColorBar();
+    drawPredictButton(false);
+    drawFuncButton(false);
+    drawGraphButton(false);
+    gfx->flush();
+    lastFrameTime = 0;
+    Serial.printf("Graph mode: %s\n", graphMode == 0 ? "wavelength" : "pixel");
+}
+
+// Apply a camera change and queue one NVS write after the taps settle.
+static void queueCameraSave() {
+    applyCameraSettings();
+    camSavePending = true;
+    camSaveAt = millis();
+}
+
+static void cycleInt(int &v, int lo, int hi) {
+    v++;
+    if (v > hi) v = lo;
+}
+
 static void runMenuAction(int row) {
+    // ---- Camera page ----
+    if (menuPage == 1) {
+        switch (row) {
+            case 0:
+                camSettings.exposure = clampInt(camSettings.exposure - 50, 0, 1200);
+                break;
+            case 1:
+                camSettings.exposure = clampInt(camSettings.exposure + 50, 0, 1200);
+                break;
+            case 2:
+                camSettings.gain = clampInt(camSettings.gain - 2, 0, 30);
+                break;
+            case 3:
+                camSettings.gain = clampInt(camSettings.gain + 2, 0, 30);
+                break;
+            case 4:
+                cycleInt(camSettings.brightness, -2, 2);
+                break;
+            case 5:
+                cycleInt(camSettings.contrast, -2, 2);
+                break;
+            case 6:
+                cycleInt(camSettings.saturation, 0, 2);
+                break;
+            default:
+                menuPage = 0;
+                menuSel = -1;
+                menuStatus[0] = '\0';
+                drawMenu();
+                return;
+        }
+        queueCameraSave();
+        snprintf(menuStatus, sizeof(menuStatus), "exp %d gain %d",
+                 camSettings.exposure, camSettings.gain);
+        drawMenu();
+        return;
+    }
+
+    // ---- Calibration page ----
     switch (row) {
         case 0: {
             const bool ok = runAxisCalibration();
@@ -2834,6 +3468,12 @@ static void runMenuAction(int row) {
             snprintf(menuStatus, sizeof(menuStatus), "%s", msg.c_str());
             break;
         }
+        case 6:
+            menuPage = 1;
+            menuSel = -1;
+            menuStatus[0] = '\0';
+            drawMenu();
+            return;
         default:
             closeMenu();
             return;
@@ -2864,7 +3504,7 @@ void handleBootButton() {
                 if (menuSel >= 0) runMenuAction(menuSel);
                 else closeMenu();
             } else {
-                menuSel = (menuSel + 1) % MENU_ROW_COUNT;
+                menuSel = (menuSel + 1) % menuRowCount();
                 drawMenu();
             }
             return;
@@ -2894,7 +3534,8 @@ void handleCalButton() {
 //   c = axis calibration (locks the line), d = dark frame, p = predict,
 //   a = auto align (fit + lock), i = flip spectrum row order,
 //   m = open/close the on-screen calibration menu (BOOT then navigates),
-//   w = wavelength calibration report (points + detected peaks)
+//   w = wavelength calibration report (points + detected peaks),
+//   g = switch the LCD graph between wavelength and pixel row
 static void printCalibrationReport() {
     Serial.printf("Wavelength calibration: %s, %d points\n",
                   wavelengthCalibrationActive() ? "custom" : "default",
@@ -2937,6 +3578,8 @@ void handleSerialCommands() {
             else openMenu();
         } else if (c == 'w' || c == 'W') {
             printCalibrationReport();
+        } else if (c == 'g' || c == 'G') {
+            toggleGraphMode();
         }
     }
 }
@@ -2957,7 +3600,7 @@ void handleTouchButton() {
     if (down && !wasDown) {
         wasDown = true;
         if (menuOpen) {
-            const int row = menuRowAt(x, y);
+            const int row = menuRowAt(x, y, menuRowCount());
             if (row >= 0) {
                 runMenuAction(row);   // redraws the menu (or closes it)
             }
@@ -2969,6 +3612,10 @@ void handleTouchButton() {
             drawFuncButton(true);
             gfx->flush();
             openMenu();
+        } else if (pointInGraphButton(x, y)) {
+            drawGraphButton(true);
+            gfx->flush();
+            toggleGraphMode();
         }
         return;
     }
@@ -2980,6 +3627,7 @@ void handleTouchButton() {
         } else {
             drawFuncButton(false);
             drawPredictButton(false);
+            drawGraphButton(false);
             gfx->flush();
         }
     }
@@ -3032,6 +3680,14 @@ void loop() {
         saveAxisCalibration();
         axisSavePending = false;
         Serial.printf("Axis trim saved: a=%.4f b=%.1f\n", specSlope, specIntercept);
+    }
+
+    // Same deferred write for camera-menu taps.
+    if (camSavePending && now - camSaveAt > 1500) {
+        saveCameraSettings();
+        camSavePending = false;
+        Serial.printf("Camera settings saved: exp=%d gain=%d\n",
+                      camSettings.exposure, camSettings.gain);
     }
 
     // Spectrum update at a fixed interval

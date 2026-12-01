@@ -27,6 +27,7 @@
 #include <esp_partition.h>
 
 #define DATASET_PATH   "/dataset.csv"
+#define CAL_RECORD_PATH "/calibration.csv"
 #define CSV_POINTS     120          // must match MODEL_INPUT_DIM in the header
 #define CSV_MAX_BYTES  (900 * 1024) // keep headroom on the 1 MB / 9.9 MB partitions
 
@@ -145,6 +146,24 @@ void clearDataset() {
     datasetFS->remove(DATASET_PATH);
     datasetSampleCount = 0;
     Serial.println("Dataset cleared");
+}
+
+// Persist the wavelength calibration table (pixel peak -> nm) next to the
+// dataset so it can be downloaded as /calibration.csv. Best-effort: a
+// board without a data partition just keeps the NVS copy.
+bool writeCalibrationRecord(const float *px, const float *nm, int n) {
+    if (!datasetReady || datasetFS == nullptr) return false;
+    if (px == nullptr || nm == nullptr || n < 0) return false;
+
+    fs::File f = datasetFS->open(CAL_RECORD_PATH, FILE_WRITE);
+    if (!f) return false;
+
+    f.println("pixel,wavelength_nm");
+    for (int i = 0; i < n; i++) {
+        f.printf("%.2f,%.1f\n", (double)px[i], (double)nm[i]);
+    }
+    f.close();
+    return true;
 }
 
 #endif // DATASET_H

@@ -36,6 +36,10 @@
 - **เมนู calibrate บนจอ** (ปุ่ม MENU ข้าง PREDICT): axis calibrate / dark frame / flip+auto row order / เลือกหลอด reference (แตะซ้ำ) / calibrate wavelength จาก preset / back — ใช้ได้แม้เปิดเว็บไม่ได้; BOOT สั้น = เลื่อน, ค้าง = รัน, serial `m` เปิดเมนู
 - axis calibration (`/calibrate`, ปุ่มที่สามถ้าต่อ, serial `c`)
 - dataset CSV ลง LittleFS **หรือ** FFat (เลือกตาม partition อัตโนมัติ) + ดาวน์โหลด/ล้าง
+- **กราฟที่สอง (pixel vs intensity 0-255)**: ปุ่ม **GRAPH** บนจอ (top-right) / serial `g` สลับกับกราฟ wavelength; เว็บมี canvas ที่สอง + `/pixels` (JSON 480 จุด)
+- **ปรับกล้อง**: หน้าเว็บ Camera controls + หน้า **CAMERA** ในเมนูบนจอ (exposure/gain/brightness/contrast/saturation/sharpness/denoise/mirror/flip) เก็บ NVS namespace `cam`
+- **บันทึกต่อ pixel**: `/pixels.csv` (pixel, nm, R, G, B, intensity ครบ 480 แถว)
+- **บันทึก calibration**: `/calibration.csv` (pixel peak ↔ nm, mirror ลง flash ทุกครั้งที่ save) + `/cal/peaks.csv` (peak ที่ตรวจได้) + ตาราง saved points บนเว็บ
 - PLSR / linear (ridge-OLS) training pipeline (`ml/`) + on-device dot-product inference
 - ปุ่ม PREDICT บนจอ (ถ้า touch ใช้ได้) + BOOT สำรอง
 
@@ -115,10 +119,12 @@ esp_camera_fb_get() [RGB565 VGA 640x480]
   -> applyMovingAverage()     window 7
   -> combineForDisplay()      average (R+G+B)/3
   -> pixelToNm()              N-point piecewise map (fallback 2-point) สำหรับแกน/CSV/peak
-  -> LCD: drawSpectrum/drawColorBar/drawInfo/drawPredictButton/drawFuncButton -> gfx->flush()
-     (ข้ามการวาดทั้งหมดเมื่อเมนู calibrate เปิดอยู่ — pipeline ยังวัดต่อ)
-  -> Web: /data (JSON 160 จุด + nm + axis + order + model) + /capture (JPEG)
+  -> LCD: drawSpectrum/drawColorBar/drawInfo/drawPredictButton/drawFuncButton/drawGraphButton -> gfx->flush()
+     (GRAPH สลับแกน x ระหว่าง nm และ pixel row; ข้ามการวาดทั้งหมดเมื่อเมนูเปิด — pipeline ยังวัดต่อ)
+  -> Web: /data (JSON 160 จุด + nm + axis + order + model) + /pixels (JSON 480 px)
+          + /capture (JPEG) + /cam (ค่ากล้อง)
   -> /record?conc=.. -> dataset.h -> /dataset.csv
+  -> /pixels.csv (pixel,nm,R,G,B,intensity), /calibration.csv, /cal/peaks.csv
   -> predictConcentration(): dot product บน spectrumCombined
 ```
 
@@ -155,6 +161,7 @@ esp_camera_fb_get() [RGB565 VGA 640x480]
 | `MANUAL_EXPOSURE` | 300 | tune กับแสงจริง |
 | `MANUAL_GAIN` | 0 | tune กับแสงจริง |
 | `DISPLAY_MAX_INTENSITY` | 300 | สเกลจอ (ไม่ clamp ข้อมูล) |
+| `PIXEL_GRAPH_MAX` | 255 | สเกลแกน Y ของกราฟ pixel (display-only; `display.h`) |
 | `DARKFRAME_BUTTON_PIN` | 0 | ปุ่ม action (สั้น=predict, ค้าง=dark) |
 | `DARKFRAME_HOLD_MS` | 1500 | เวลากดค้าง |
 | `CAL_BUTTON_PIN` | -1 | ปุ่มที่สาม (axis calibrate) — ยังไม่ต่อ |
@@ -250,6 +257,13 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | `/cal/match?lamp=N` | ข้อเสนอ calibration จากหลอด preset (ไม่บันทึก): `points`, `matched/of`, `residualRows`, `spanNm`, `rowsPerNm`, `missing`, `weak`+`note`; ถ้าไม่มี preset → 400 |
 | `/cal/set?points=<px>:<nm>,...` | บันทึก 2-8 จุด (ต้องเรียง px/nm ขึ้น และอยู่ใน 380-700) |
 | `/cal/reset` | ล้าง calibration กลับไปใช้ `CAL_*` |
+| `/calibration.csv` | ดาวน์โหลดตาราง calibration ที่บันทึกไว้ (`pixel,wavelength_nm`; mirror ลง flash เป็น `/calibration.csv`) |
+| `/cal/peaks.csv` | ดาวน์โหลด peak ที่ตรวจได้ (`pixel,wavelength_nm,intensity,prominence`; รับ `thr`,`prom`,`minsep`,`max`) |
+| `/pixels` | JSON ความเข้มรวมราย pixel ครบ `SPECTRUM_LEN` (480) + `peakPx`,`peakNm`,`scale` (255) สำหรับกราฟ pixel |
+| `/pixels.csv` | ดาวน์โหลด snapshot ราย pixel (`pixel,wavelength_nm,r,g,b,intensity`) |
+| `/cam` | JSON ค่าตั้งกล้องปัจจุบัน (`exposure`,`gain`,`brightness`,`contrast`,`saturation`,`sharpness`,`denoise`,`hmirror`,`vflip`) |
+| `/cam/set?exposure=&gain=&...` | ปรับค่ากล้อง (clamp ตามช่วง sensor, saturation ≥0), apply + เก็บ NVS `cam` |
+| `/cam/reset` | กลับค่า default (`MANUAL_EXPOSURE`/`MANUAL_GAIN`, sat 0, sharp -2) |
 | `/ping` | `pong` (ทดสอบเร็ว) |
 
 อื่น ๆ: captive portal redirect ทุก path ที่ไม่รู้จัก, `[443]` probe log เมื่อ browser ใช้ HTTPS
@@ -265,12 +279,15 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | `CAL_BUTTON_PIN` (ถ้าตั้ง) | axis calibration (lock แนว) |
 | Touch ปุ่ม PREDICT บนจอ | predict (ถ้า touch เจอ) |
 | Touch ปุ่ม MENU บนจอ | เปิดเมนู calibrate (แตะแถวเพื่อรัน) |
+| Touch ปุ่ม GRAPH บนจอ (มุมขวาบน) | สลับกราฟ wavelength (nm) ↔ pixel row |
+| Touch แถว **Camera settings** ในเมนู | เปิดหน้า CAMERA: Exposure ±50, Gain ±2, Brightness/Contrast/Saturation (แตะวนค่า) แล้ว Back |
 | Serial `c` | axis calibration (lock แนว) |
 | Serial `a` | auto align ครั้งเดียว (fit + lock + NVS) |
 | Serial `d` | dark frame |
 | Serial `p` | predict |
 | Serial `i` | flip ลำดับ row (blue↔red) + NVS |
 | Serial `m` | เปิด/ปิดเมนู calibrate บนจอ (แล้วใช้ BOOT เลื่อน/รัน) |
+| Serial `g` | สลับกราฟ LCD ระหว่าง wavelength (nm) และ pixel row |
 | Serial `w` | พิมพ์ calibration points + peak ที่ตรวจได้ |
 
 **ต้องแก้เมื่อรู้ GPIO**: `DARKFRAME_BUTTON_PIN`, `CAL_BUTTON_PIN`
@@ -356,6 +373,8 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 
 - **Touch**: แก้เป็น bus **8/7 + BSP** แล้ว (เดิม 21/22 ผิด) — ถ้ายังไม่ขึ้นให้ดู log `Touch 0x3B:` ตอนบูต และ fallback ไป BOOT
 - **ปุ่มจริงยังไม่ผูก**: BOOT อาจเสีย, ต้องตั้ง `DARKFRAME_BUTTON_PIN`/`CAL_BUTTON_PIN` ให้ตรง
+- **Camera settings**: เก็บใน NVS namespace `cam`; saturation ถูก clamp 0..2 (ค่าลบทำให้ ISP ผสม R/G/B) — เปลี่ยน exposure/gain/brightness แล้วต้องประเมิน/เก็บ dataset ใหม่ถ้าจะเทรนโมเดล
+- **GRAPH button**: ปุ่มอยู่แถบบน (มุมขวา) ไม่ทับ MENU/PREDICT; ถ้า touch ไม่ทำงานใช้ serial `g`
 - **Stack**: ห้าม array ใหญ่ (~2 KB+) บน stack ของ loop task; ใช้ `static` (เคย crash canary)
 - **Arduino auto-prototype**: IDE สร้าง prototype ของทุกฟังก์ชันใน `.ino` ไว้บนไฟล์ (ก่อนตัวแปร global)
   → ถ้า signature ใช้ `struct`/`class` ที่ประกาศกลางไฟล์จะได้ `'X' does not name a type`
