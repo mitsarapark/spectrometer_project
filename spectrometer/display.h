@@ -101,15 +101,23 @@ void drawAxes() {
         gfx->printf("%d", (int)val);
     }
 
-    // X axis: wavelength in nm (mode 0) or pixel row (mode 1)
+    // X axis: wavelength in nm (mode 0) or pixel row (mode 1).
+    // The wavelength labels are a FIXED 380-700 nm scale so flipping the
+    // row order cannot swap the axis; the calibration is still used for
+    // peak readouts and the colour map.
     for (int i = 0; i <= 8; i++) {
         int pos = i * (SPECTRUM_LEN - 1) / 8;
         int x = GRAPH_LEFT + (i * GRAPH_WIDTH) / 8;
         gfx->drawLine(x, GRAPH_BOTTOM, x, GRAPH_BOTTOM + 5, WHITE);
         gfx->drawLine(x, GRAPH_TOP, x, GRAPH_BOTTOM, DARKGREY);
         gfx->setCursor(x - 10, GRAPH_BOTTOM + 8);
-        if (graphMode == 0) gfx->printf("%d", (int)pixelToNm(pos));
-        else                gfx->printf("%d", pos);
+        if (graphMode == 0) {
+            const int nm = (int)(SPEC_NM_MIN +
+                                 (SPEC_NM_MAX - SPEC_NM_MIN) * (float)i / 8.0f);
+            gfx->printf("%d", nm);
+        } else {
+            gfx->printf("%d", pos);
+        }
     }
     gfx->setCursor(GRAPH_LEFT + GRAPH_WIDTH / 2 - 25, GRAPH_BOTTOM + 20);
     gfx->print(graphMode == 0 ? "Wavelength (nm)" : "Pixel (row)");

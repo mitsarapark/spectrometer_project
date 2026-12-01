@@ -48,6 +48,7 @@ Camera (RGB565 VGA 640x480)
 - [x] แยก R/G/B ตลอด pipeline แล้วรวมด้วยค่าเฉลี่ยเท่ากันเพื่อแสดงผล/บันทึก (Rec.709/Rec.601 เลือกได้แต่เป็น perceptual luma)
 - [x] กราฟ intensity vs wavelength (nm) บน LCD + color bar + peak/max/FPS
 - [x] กราฟที่สอง (pixel row vs intensity 0–255) ทั้งบน LCD และเว็บ; ปุ่ม **GRAPH** บนจอ / serial `g` สลับโหมดกราฟ
+- [x] แกน x ของกราฟ wavelength คงที่ **380–700 nm** เสมอ (ไม่สลับตามการ flip row order) และแสดงช่วง 380–700 บนกราฟ
 - [x] ปรับกล้องจากเว็บและเมนูบนจอ: exposure, gain, brightness, contrast, saturation, sharpness, denoise, mirror/flip (เก็บ NVS namespace `cam`)
 - [x] WiFi AP (`ITIM-project`) + WebServer
 - [x] หน้าเว็บแสดงกราฟ + ภาพกล้อง + เส้น/แถบแนวตั้งบอกคอลัมน์ที่วัด
@@ -203,3 +204,4 @@ python train_model.py --csv dataset.csv --model both --unit "%"
 - เพิ่มกราฟ pixel vs intensity (ปุ่ม GRAPH/serial `g`) ทั้ง LCD/เว็บ, ปรับกล้องจากเว็บ + หน้า CAMERA บนจอ (NVS `cam`), `/pixels` + `/pixels.csv`, และบันทึก/ดาวน์โหลด `/calibration.csv` + `/cal/peaks.csv`
 - เพิ่มเลือก row จากภาพกล้อง (hover/click ตามเมาส์ ไม่ snap), ruler row 0–479 ข้างภาพ, ลบ peak ทีละตัว, reset/uncalibrate (`/cal/uncalibrate`, serial `r`)
 - เพิ่มดาวน์โหลด spectrum-only (`/spectrum.csv`), toggle ซ่อน detected axis (`/capture?overlay=0`), ดาวน์โหลดภาพกล้อง (`/capture?download=1`) และค่ากล้อง (`/cam?download=1`)
+- กราฟ wavelength ใช้แกน x คงที่ 380–700 nm (ไม่สลับตามการ flip) ทั้ง LCD และเว็บ

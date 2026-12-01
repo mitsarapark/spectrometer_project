@@ -552,6 +552,7 @@ const ctx = canvas.getContext('2d');
 let calPoints = [];
 let specLen = 480;
 let curNmStart = 380, curNmEnd = 700;
+let graphNmMin = 380, graphNmMax = 700;   // fixed graph x-axis (380-700)
 
 // ---- Calibration peak picking state ----
 let lampList = [];          // [{name, lines:[nm,...]}] from /cal/lamps
@@ -649,14 +650,17 @@ function drawSpectrum(data, scale, nmStart, nmEnd) {
         ctx.fillText(val, left-5, y+4);
     }
 
-    // X axis labels (wavelength, nm) - use the measured calibration map
+    // X axis labels: fixed 380-700 nm scale. The curve is drawn by row
+    // index; keeping the labels fixed means flipping the measurement does
+    // not swap the axis. Calibration is still used for peak/nm readouts.
     ctx.textAlign = 'center';
     for(let i=0;i<=8;i++){
         let x = left + (i*gw/8);
-        let nm = pixelToNmJs((i/8)*(specLen-1));
+        let nm = graphNmMin + (graphNmMax - graphNmMin) * i / 8;
         ctx.fillText(Math.round(nm), x, bottom+15);
     }
-    ctx.fillText('Wavelength (nm)', left+gw/2, bottom+27);
+    ctx.fillText('Wavelength (nm) ' + Math.round(graphNmMin) + '-' +
+                 Math.round(graphNmMax), left+gw/2, bottom+27);
 
     let prevX=-1, prevY=-1;
     ctx.lineWidth = 2;
@@ -992,6 +996,8 @@ async function update() {
         calPoints = j.calPoints || [];
         curNmStart = j.nmStart;
         curNmEnd = j.nmEnd;
+        graphNmMin = (j.nmMin !== undefined) ? j.nmMin : 380;
+        graphNmMax = (j.nmMax !== undefined) ? j.nmMax : 700;
         const savedSig = JSON.stringify(calPoints);
         if (savedSig !== savedCalSig) {
             savedCalSig = savedSig;
