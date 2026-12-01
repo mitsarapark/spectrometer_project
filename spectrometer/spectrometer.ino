@@ -591,6 +591,30 @@ function pixelToNmJs(px) {
     return nm;
 }
 
+// Fixed 380-700 graph axis: place a wavelength at its x position. Values
+// outside the axis are clamped to the edges (the instrument is designed
+// for 380-700 nm).
+function nmToX(nm, left, gw) {
+    const lo = graphNmMin, hi = graphNmMax;
+    let t = (nm - lo) / (hi - lo);
+    if (!isFinite(t)) t = 0;
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    return left + t * gw;
+}
+
+// Inverse of the wavelength mapping: graph x -> nearest spectrum row.
+// Used by click/hover so picking a wavelength on the axis still selects
+// the right pixel even when the calibration is reversed/non-linear.
+function nmToRowJs(nm) {
+    let bestRow = 0, bestD = 1e9;
+    for (let r = 0; r < specLen; r++) {
+        const d = Math.abs(pixelToNmJs(r) - nm);
+        if (d < bestD) { bestD = d; bestRow = r; }
+    }
+    return bestRow;
+}
+
 // Cosmetic-only wavelength -> color mapping (380..780 nm), used for the
 // graph line and the color gradient. Values outside the visible range are
 // clamped by the firmware's calibration, so no extra handling here.
@@ -662,15 +686,19 @@ function drawSpectrum(data, scale, nmStart, nmEnd) {
     ctx.fillText('Wavelength (nm) ' + Math.round(graphNmMin) + '-' +
                  Math.round(graphNmMax), left+gw/2, bottom+27);
 
+    // Plot by wavelength, not raw row index: the calibration maps each
+    // row to its nm, so peaks land on the correct 380-700 x position even
+    // when the row order/calibration is reversed.
     let prevX=-1, prevY=-1;
     ctx.lineWidth = 2;
     for(let i=0;i<data.length;i++){
-        let frac = i/(data.length-1);
-        let x = left + frac*gw;
+        let row = (data.length > 1) ? (i/(data.length-1))*(specLen-1) : 0;
+        let nm = pixelToNmJs(row);
+        let x = nmToX(nm, left, gw);
         let normalized = Math.min(1, Math.max(0, data[i]/scale));
         let y = bottom - normalized*gh;
         if(prevX>=0){
-            ctx.strokeStyle = nmToRGB(pixelToNmJs(frac*(specLen-1)));
+            ctx.strokeStyle = nmToRGB(nm);
             ctx.beginPath();ctx.moveTo(prevX,prevY);ctx.lineTo(x,y);ctx.stroke();
         }
         prevX=x; prevY=y;
@@ -684,7 +712,8 @@ function drawSpectrum(data, scale, nmStart, nmEnd) {
     for (let i = 0; i < detectedPeaks.length; i++) {
         const p = detectedPeaks[i];
         if (p.px < 0 || p.px > specLen - 1) continue;
-        const x = left + (p.px / (specLen - 1)) * gw;
+        const nm = pixelToNmJs(p.px);
+        const x = nmToX(nm, left, gw);
         const isSel = (i === selPeak);
         const col = isSel ? '#ffdd00' : (p.line !== null ? '#00c070' : '#5f7d90');
 
@@ -713,7 +742,7 @@ function drawSpectrum(data, scale, nmStart, nmEnd) {
     // Already stored calibration points: green triangles on the x-axis.
     ctx.fillStyle = '#00ff88';
     calPoints.forEach(function (cp) {
-        const x = left + (cp[0] / (specLen - 1)) * gw;
+        const x = nmToX(pixelToNmJs(cp[0]), left, gw);
         ctx.beginPath();
         ctx.moveTo(x, bottom + 1);
         ctx.lineTo(x - 4, bottom + 8);
@@ -724,7 +753,7 @@ function drawSpectrum(data, scale, nmStart, nmEnd) {
 
     // Hover cursor + tooltip (row / nm / intensity of the nearest peak).
     if (hoverRow >= 0) {
-        const hx = left + (hoverRow / (specLen - 1)) * gw;
+        const hx = nmToX(pixelToNmJs(hoverRow), left, gw);
         let near = -1, bestD = 12;
         for (let i = 0; i < detectedPeaks.length; i++) {
             const d = Math.abs(detectedPeaks[i].px - hoverRow);
@@ -1136,7 +1165,9 @@ function canvasRowFromEvent(ev) {
     const y = (ev.clientY - rect.top) * (canvas.height / rect.height);
     const b = plotBox;
     if (x < b.left || x > b.right || y < b.top || y > b.bottom) return null;
-    return { x: x, y: y, row: (x - b.left) / (b.right - b.left) * (specLen - 1) };
+    const nm = graphNmMin + (x - b.left) / (b.right - b.left) *
+               (graphNmMax - graphNmMin);
+    return { x: x, y: y, row: nmToRowJs(nm) };
 }
 
 // Binned value at a row (the web graph has WEB_SPECTRUM_POINTS bins).

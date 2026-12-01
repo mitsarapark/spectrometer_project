@@ -37,7 +37,7 @@
 - axis calibration (`/calibrate`, ปุ่มที่สามถ้าต่อ, serial `c`)
 - dataset CSV ลง LittleFS **หรือ** FFat (เลือกตาม partition อัตโนมัติ) + ดาวน์โหลด/ล้าง
 - **กราฟที่สอง (pixel vs intensity 0-255)**: ปุ่ม **GRAPH** บนจอ (top-right) / serial `g` สลับกับกราฟ wavelength; เว็บมี canvas ที่สอง + `/pixels` (JSON 480 จุด)
-- **แกน x ของกราฟ wavelength คงที่ 380–700 nm**: ป้ายแกนไม่สลับตามการ flip row order และไม่หลุดช่วง 380–700; ค่า peak/calibration ยังใช้ `pixelToNm()` ตามจริง
+- **แกน x ของกราฟ wavelength คงที่ 380–700 nm**: กราฟ plot ตาม `pixelToNm()` (ไม่ใช่ row index) ทำให้ peak/marker อยู่ตรงตำแหน่ง nm จริงแม้ calibration จะเรียงกลับด้าน; ป้ายแกนไม่สลับตามการ flip row order
 - **ปรับกล้อง**: หน้าเว็บ Camera controls + หน้า **CAMERA** ในเมนูบนจอ (exposure/gain/brightness/contrast/saturation/sharpness/denoise/mirror/flip) เก็บ NVS namespace `cam`
 - **บันทึกต่อ pixel**: `/pixels.csv` (pixel, nm, R, G, B, intensity ครบ 480 แถว)
 - **ดาวน์โหลด spectrum อย่างเดียว**: `/spectrum.csv` (`wavelength_nm,intensity`, ไม่มี concentration; `?points=N`) + ปุ่มบนเว็บ
@@ -392,7 +392,7 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 - **ปุ่มจริงยังไม่ผูก**: BOOT อาจเสีย, ต้องตั้ง `DARKFRAME_BUTTON_PIN`/`CAL_BUTTON_PIN` ให้ตรง
 - **Camera settings**: เก็บใน NVS namespace `cam`; saturation ถูก clamp 0..2 (ค่าลบทำให้ ISP ผสม R/G/B) — เปลี่ยน exposure/gain/brightness แล้วต้องประเมิน/เก็บ dataset ใหม่ถ้าจะเทรนโมเดล
 - **GRAPH button**: ปุ่มอยู่แถบบน (มุมขวา) ไม่ทับ MENU/PREDICT; ถ้า touch ไม่ทำงานใช้ serial `g`
-- **Graph x-axis**: กราฟ wavelength ใช้ป้ายแกนคงที่ 380–700 nm (ไม่สลับตามการ flip และไม่ตาม calibration ที่อยู่นอกช่วง); ค่า peak/calibration ยังรายงานตาม `pixelToNm()` จริง
+- **Graph x-axis**: กราฟ wavelength plot ตาม `pixelToNm()` บนแกนคงที่ 380–700 nm; ถ้า calibration เรียงกลับด้าน (row มาก = nm น้อย) เส้นจะถูกวาดจากขวาไปซ้ายแต่ตำแหน่ง peak/marker ยังตรงกับ nm ในตาราง
 - **Camera row pick (เว็บ)**: y ของภาพ 640x480 = row 0–479 ตรงกับ index ของ spectrum; คลิกเพิ่ม row ตรง ๆ (ไม่ snap) ถ้าคลิกใกล้ peak ที่มีอยู่ ≤1.6 row จะเลือก peak นั้นแทน
 - **Reset/uncalibrate**: `/cal/uncalibrate` ล้างจุดที่วัดได้และลบ `/calibration.csv` แต่ยังใช้ fallback 380–700 (ไม่ใช่ raw pixel); ดูค่า row ดิบได้จากกราฟ pixel
 - **Stack**: ห้าม array ใหญ่ (~2 KB+) บน stack ของ loop task; ใช้ `static` (เคย crash canary)

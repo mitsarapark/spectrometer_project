@@ -31,6 +31,15 @@ static inline float graphDisplayScale() {
     return (graphMode == 0) ? DISPLAY_MAX_INTENSITY : PIXEL_GRAPH_MAX;
 }
 
+// Fixed 380-700 x axis: place a calibrated wavelength at its screen x.
+// Values outside the design range are clamped to the graph edges.
+static inline int graphXForNm(float nm) {
+    float t = (nm - SPEC_NM_MIN) / (SPEC_NM_MAX - SPEC_NM_MIN);
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    return GRAPH_LEFT + (int)(t * (float)GRAPH_WIDTH);
+}
+
 // On-screen PREDICT button (touch). Drawn on top of the info area every
 // frame, so it must be re-drawn after drawInfo() clears that region.
 #define BTN_X        (DISP_WIDTH - 150)
@@ -135,7 +144,9 @@ void drawSpectrum(float *spectrum) {
     // pixel <-> intensity reading unambiguous.
     for (int i = 0; i < SPECTRUM_LEN; i++) {
         float frac = (float)i / (SPECTRUM_LEN - 1);
-        int x = GRAPH_LEFT + (int)(frac * GRAPH_WIDTH);
+        int x = (graphMode == 0)
+                    ? graphXForNm(pixelToNm((float)i))
+                    : GRAPH_LEFT + (int)(frac * GRAPH_WIDTH);
         if (x > GRAPH_RIGHT) x = GRAPH_RIGHT;
 
         float normalized = spectrum[i] / scale;
@@ -162,7 +173,9 @@ void drawSpectrum(float *spectrum) {
     int prevX = -1, prevY = -1;
     for (int i = 0; i < SPECTRUM_LEN; i++) {
         float frac = (float)i / (SPECTRUM_LEN - 1);
-        int x = GRAPH_LEFT + (int)(frac * GRAPH_WIDTH);
+        int x = (graphMode == 0)
+                    ? graphXForNm(pixelToNm((float)i))
+                    : GRAPH_LEFT + (int)(frac * GRAPH_WIDTH);
         if (x > GRAPH_RIGHT) x = GRAPH_RIGHT;
 
         float normalized = spectrum[i] / scale;
@@ -193,8 +206,9 @@ void drawColorBar() {
     int barW = GRAPH_WIDTH;
     for (int x = 0; x < barW; x++) {
         float frac = (float)x / barW;
+        float nm = SPEC_NM_MIN + (SPEC_NM_MAX - SPEC_NM_MIN) * frac;
         uint8_t r, g, b;
-        positionToRGB(frac, r, g, b);
+        wavelengthToRGB(nm, r, g, b);
         uint16_t color = RGB565(r, g, b);
         gfx->fillRect(GRAPH_LEFT + x, COLORBAR_Y, 1, COLORBAR_HEIGHT, color);
     }
