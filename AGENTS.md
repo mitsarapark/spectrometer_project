@@ -471,3 +471,4 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 | `1e82725` | แผง Wavelength calibration (manual) ย้ายขึ้นเหนือกราฟ, peak มีเลข badge บนกราฟตรงกับตาราง, พิมพ์ nm ราย peak ได้เมื่อไม่มี preset, `LAMP_PRESETS` ว่าง (placeholder) + guard `/cal/lamps`,`/cal/match`, เมนู, แก้ JS พัง `ctx.(` |
 | `a0bf394` | กราฟ pixel vs intensity (ปุ่ม GRAPH/serial `g`, canvas ที่สองบนเว็บ), ปรับกล้องเว็บ + หน้า CAMERA บนจอ (NVS `cam`), `/pixels` + `/pixels.csv`, `/calibration.csv` + `/cal/peaks.csv` + ตาราง saved points |
 | `c116981` | เลือก row จากภาพกล้อง (hover/click ตามเมาส์ ไม่ snap) + ruler row 0–479, ลบ peak ทีละตัว, reset/uncalibrate (`/cal/uncalibrate`, serial `r`) |
+| `396d0d5` | ปลดข้อจำกัด calibration 380–700/เรียง nm ขึ้น (sort ตาม px, ตัดแถวซ้ำ, `pixelToNm` ไม่ clamp), จุดที่เลือกใหม่ต่อท้ายตาราง |
