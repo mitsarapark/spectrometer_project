@@ -484,3 +484,4 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 | `396d0d5` | ปลดข้อจำกัด calibration 380–700/เรียง nm ขึ้น (sort ตาม px, ตัดแถวซ้ำ, `pixelToNm` ไม่ clamp), จุดที่เลือกใหม่ต่อท้ายตาราง |
 | `d33a743` | `/spectrum.csv` (ไม่มี concentration), toggle ซ่อน detected axis (`/capture?overlay=0`), ดาวน์โหลดภาพกล้อง (`/capture?download=1`) และค่ากล้อง (`/cam?download=1`) |
 | `5ec1fde` | กราฟ wavelength ใช้แกน x คงที่ 380–700 nm (ไม่สลับตามการ flip) ทั้ง LCD/เว็บ |
+| `5accc4e` | กราฟ wavelength plot ตาม `pixelToNm()` บนแกน 380–700 (peak/marker ตรง nm จริงแม้ calibration เรียงกลับด้าน); แกนสีคงที่; click/hover ใช้ inverse mapping |
