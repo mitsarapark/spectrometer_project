@@ -40,6 +40,9 @@
 - **ปรับกล้อง**: หน้าเว็บ Camera controls + หน้า **CAMERA** ในเมนูบนจอ (exposure/gain/brightness/contrast/saturation/sharpness/denoise/mirror/flip) เก็บ NVS namespace `cam`
 - **บันทึกต่อ pixel**: `/pixels.csv` (pixel, nm, R, G, B, intensity ครบ 480 แถว)
 - **บันทึก calibration**: `/calibration.csv` (pixel peak ↔ nm, mirror ลง flash ทุกครั้งที่ save) + `/cal/peaks.csv` (peak ที่ตรวจได้) + ตาราง saved points บนเว็บ
+- **เลือก row จากภาพกล้อง (เว็บ)**: เลื่อนเมาส์บนภาพ → เส้นเหลืองตาม row + ป้าย row/nm; คลิก = เพิ่มจุดที่ row นั้นตรง ๆ (ไม่ snap ไปจุดสว่างสุด) พร้อม ruler row 0–479 ข้างภาพ
+- **ลบ peak ทีละตัว**: ปุ่ม `×` ในตาราง Find peaks (checkbox ยังใช้แค่เลือก/ไม่เลือกตอน Apply)
+- **Reset/uncalibrate**: ปุ่ม **Reset / uncalibrate** + `/cal/uncalibrate` + serial `r` → ล้างจุด calibration กลับเป็น uncalibrated (fallback 380–700)
 - PLSR / linear (ridge-OLS) training pipeline (`ml/`) + on-device dot-product inference
 - ปุ่ม PREDICT บนจอ (ถ้า touch ใช้ได้) + BOOT สำรอง
 
@@ -257,6 +260,7 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | `/cal/match?lamp=N` | ข้อเสนอ calibration จากหลอด preset (ไม่บันทึก): `points`, `matched/of`, `residualRows`, `spanNm`, `rowsPerNm`, `missing`, `weak`+`note`; ถ้าไม่มี preset → 400 |
 | `/cal/set?points=<px>:<nm>,...` | บันทึก 2-8 จุด (ต้องเรียง px/nm ขึ้น และอยู่ใน 380-700) |
 | `/cal/reset` | ล้าง calibration กลับไปใช้ `CAL_*` |
+| `/cal/uncalibrate` | ล้างจุด calibration + ลบ `/calibration.csv` (สถานะ uncalibrated; fallback 380–700) |
 | `/calibration.csv` | ดาวน์โหลดตาราง calibration ที่บันทึกไว้ (`pixel,wavelength_nm`; mirror ลง flash เป็น `/calibration.csv`) |
 | `/cal/peaks.csv` | ดาวน์โหลด peak ที่ตรวจได้ (`pixel,wavelength_nm,intensity,prominence`; รับ `thr`,`prom`,`minsep`,`max`) |
 | `/pixels` | JSON ความเข้มรวมราย pixel ครบ `SPECTRUM_LEN` (480) + `peakPx`,`peakNm`,`scale` (255) สำหรับกราฟ pixel |
@@ -281,6 +285,9 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | Touch ปุ่ม MENU บนจอ | เปิดเมนู calibrate (แตะแถวเพื่อรัน) |
 | Touch ปุ่ม GRAPH บนจอ (มุมขวาบน) | สลับกราฟ wavelength (nm) ↔ pixel row |
 | Touch แถว **Camera settings** ในเมนู | เปิดหน้า CAMERA: Exposure ±50, Gain ±2, Brightness/Contrast/Saturation (แตะวนค่า) แล้ว Back |
+| เว็บ: hover/click ภาพกล้อง | เส้นเหลืองตาม row ใต้เมาส์; คลิก = เพิ่มจุด calibration ที่ row นั้นตรง ๆ (ไม่ snap จุดสว่างสุด) + ruler row 0–479 |
+| เว็บ: ปุ่ม `×` ในตาราง peak | ลบ peak ที่ Find peaks ตรวจได้ทีละตัว |
+| เว็บ: **Reset / uncalibrate** | ล้างจุด calibration กลับเป็น uncalibrated |
 | Serial `c` | axis calibration (lock แนว) |
 | Serial `a` | auto align ครั้งเดียว (fit + lock + NVS) |
 | Serial `d` | dark frame |
@@ -289,6 +296,7 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | Serial `m` | เปิด/ปิดเมนู calibrate บนจอ (แล้วใช้ BOOT เลื่อน/รัน) |
 | Serial `g` | สลับกราฟ LCD ระหว่าง wavelength (nm) และ pixel row |
 | Serial `w` | พิมพ์ calibration points + peak ที่ตรวจได้ |
+| Serial `r` | ล้าง/uncalibrate ตาราง wavelength calibration |
 
 **ต้องแก้เมื่อรู้ GPIO**: `DARKFRAME_BUTTON_PIN`, `CAL_BUTTON_PIN`
 
@@ -375,6 +383,8 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 - **ปุ่มจริงยังไม่ผูก**: BOOT อาจเสีย, ต้องตั้ง `DARKFRAME_BUTTON_PIN`/`CAL_BUTTON_PIN` ให้ตรง
 - **Camera settings**: เก็บใน NVS namespace `cam`; saturation ถูก clamp 0..2 (ค่าลบทำให้ ISP ผสม R/G/B) — เปลี่ยน exposure/gain/brightness แล้วต้องประเมิน/เก็บ dataset ใหม่ถ้าจะเทรนโมเดล
 - **GRAPH button**: ปุ่มอยู่แถบบน (มุมขวา) ไม่ทับ MENU/PREDICT; ถ้า touch ไม่ทำงานใช้ serial `g`
+- **Camera row pick (เว็บ)**: y ของภาพ 640x480 = row 0–479 ตรงกับ index ของ spectrum; คลิกเพิ่ม row ตรง ๆ (ไม่ snap) ถ้าคลิกใกล้ peak ที่มีอยู่ ≤1.6 row จะเลือก peak นั้นแทน
+- **Reset/uncalibrate**: `/cal/uncalibrate` ล้างจุดที่วัดได้และลบ `/calibration.csv` แต่ยังใช้ fallback 380–700 (ไม่ใช่ raw pixel); ดูค่า row ดิบได้จากกราฟ pixel
 - **Stack**: ห้าม array ใหญ่ (~2 KB+) บน stack ของ loop task; ใช้ `static` (เคย crash canary)
 - **Arduino auto-prototype**: IDE สร้าง prototype ของทุกฟังก์ชันใน `.ino` ไว้บนไฟล์ (ก่อนตัวแปร global)
   → ถ้า signature ใช้ `struct`/`class` ที่ประกาศกลางไฟล์จะได้ `'X' does not name a type`

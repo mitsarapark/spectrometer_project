@@ -402,7 +402,7 @@ void drawMenuScreen(const char *lampName, const char *status, int selected,
                     break;
                 case 5:
                     gfx->printf("%s, %d pts",
-                                wavelengthCalibrationActive() ? "custom" : "default",
+                                wavelengthCalibrationActive() ? "custom" : "uncalibrated",
                                 calPointCount);
                     break;
                 case 6:

@@ -58,6 +58,9 @@ Camera (RGB565 VGA 640x480)
 - [x] เก็บ dataset CSV ลง flash (LittleFS หรือ FFat ตาม partition) ผ่านเว็บ + ดาวน์โหลด/ล้าง
 - [x] ดาวน์โหลดความเข้มแสงราย pixel (`/pixels.csv`: pixel, nm, R, G, B, intensity) + JSON `/pixels` สำหรับกราฟ pixel
 - [x] บันทึกตาราง wavelength calibration (pixel peak → nm) ลง flash เป็น `/calibration.csv` และแสดงตาราง saved points บนเว็บ + ดาวน์โหลด detected peaks (`/cal/peaks.csv`)
+- [x] เลือก row จากภาพกล้องบนเว็บ: hover แสดงเส้น row + row/nm, click เพิ่มจุดที่ row ตรง ๆ (ไม่ auto-detect จุดสว่างสุด) + ruler row 0–479 ข้างภาพ
+- [x] ลบ peak ที่ Find peaks ตรวจได้ทีละตัวด้วยปุ่ม `×` ในตาราง
+- [x] Reset/uncalibrate: ปุ่ม Reset / uncalibrate, `/cal/uncalibrate`, serial `r` → ล้างจุด calibration กลับเป็น uncalibrated
 - [x] Training pipeline (`ml/train_model.py`) แบบ PLSR และ linear (ridge/OLS) + data augmentation + export header เดียวกัน
 - [x] On-device inference (dot product) + แสดงผลบน LCD และเว็บ
 - [x] ปุ่ม PREDICT บนจอ (touch) + BOOT สำรอง
@@ -68,7 +71,7 @@ Camera (RGB565 VGA 640x480)
 - [x] แถบ **Axis trim** บนหน้าเว็บ: ขยับ tilt `a` / offset `b` เอง (`/axis/nudge`, `/axis/set`, `/axis/reset`, `/axis/save`) แล้ว lock + เก็บ NVS (หน่วง 1.5 s กันเขียน flash ถี่)
 - [x] เส้นเหลืองฝังในภาพ `/capture` จากเฟรมเดียวกับที่วัด (ไม่มี overlay ล่าช้าบนเว็บ)
 - [x] Captive portal + mDNS (`http://spectrometer.local`) เข้าเว็บได้ทันทีหลังต่อ WiFi
-- [x] Serial commands: `c` (axis calibrate), `a` (auto align), `d` (dark frame), `p` (predict), `i` (flip row order), `m` (เปิด/ปิดเมนู calibrate บนจอ), `w` (รายงาน calibration + peak), `g` (สลับกราฟ nm/pixel)
+- [x] Serial commands: `c` (axis calibrate), `a` (auto align), `d` (dark frame), `p` (predict), `i` (flip row order), `m` (เปิด/ปิดเมนู calibrate บนจอ), `w` (รายงาน calibration + peak), `r` (uncalibrate wavelength), `g` (สลับกราฟ nm/pixel)
 - [x] Auto/สลับลำดับสเปกตรัม: `SPECTRUM_AUTO_ORIENT`, `/spectrum/flip`, `/spectrum/orient`, serial `i` + เก็บลง NVS (`inv`)
 - [x] แยกแสงหักเหข้างแถบหลักออกด้วย half-max midpoint + prediction window (±`AXIS_PRED_WIN`)
 - [x] `fitSpectrumAxis()` ใช้ shear projection (fit เส้นตรงทั้งภาพ: ลองความชัน `a` แล้วเลือกที่ profile คมสุด) + refine รายแถว; ถ้าไม่เจอจะ fallback ไปวิธี walk เดิม (ทดสอบ offline กับเฟรมสังเคราะห์แล้ว ยังไม่ได้ทดสอบบนบอร์ด)
@@ -194,3 +197,4 @@ python train_model.py --csv dataset.csv --model both --unit "%"
 - เพิ่ม runtime N-point wavelength calibration (peak finder + manual point + NVS `cal`) และกราฟใช้ mapping เดียวกับ firmware
 - เพิ่มเมนู calibrate บนจอ (ปุ่ม MENU, touch หรือ BOOT navigate) พร้อม preset หลอด reference + matcher แบบ affine RANSAC — calibrate ได้แม้เปิดเว็บไม่ได้
 - เพิ่มกราฟ pixel vs intensity (ปุ่ม GRAPH/serial `g`) ทั้ง LCD/เว็บ, ปรับกล้องจากเว็บ + หน้า CAMERA บนจอ (NVS `cam`), `/pixels` + `/pixels.csv`, และบันทึก/ดาวน์โหลด `/calibration.csv` + `/cal/peaks.csv`
+- เพิ่มเลือก row จากภาพกล้อง (hover/click ตามเมาส์ ไม่ snap), ruler row 0–479 ข้างภาพ, ลบ peak ทีละตัว, reset/uncalibrate (`/cal/uncalibrate`, serial `r`)

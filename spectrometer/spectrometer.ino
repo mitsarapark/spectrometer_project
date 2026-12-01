@@ -291,7 +291,7 @@ struct LampPreset {
 // A lamp needs at least 2 lines (3+ spread over the range is better);
 // entries with fewer lines are ignored by /cal/lamps, /cal/match and the
 // on-screen "Lamp preset" row.
-static const float LAMP_NM[] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+static const float LAMP_NM[] = {436.0f, 546.0f, 611.0f};
 
 #define LAMP_ENTRY(name, arr) { name, arr, (int)(sizeof(arr) / sizeof((arr)[0])) }
 
@@ -359,8 +359,14 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
 #calSavedTable .srow span:first-child { color: #00ff88; font-weight: bold; min-width: 60px; }
 .cam-box { background: #151520; padding: 15px; border-radius: 8px; position: relative; }
 .cam-box h3 { margin: 0 0 10px 0; color: #00ff88; }
-.cam-wrap { position: relative; max-width: 640px; }
+.cam-wrap { position: relative; max-width: 700px; display: flex; gap: 6px; align-items: stretch; }
+.cam-img-wrap { position: relative; flex: 1; min-width: 0; }
 #camImg { width: 100%; border: 1px solid #333; display: block; border-radius: 4px; background: #000; }
+.cam-ruler { position: relative; flex: 0 0 46px; width: 46px; border-left: 1px solid #2f6b93; }
+.cam-ruler .tick { position: absolute; right: 0; width: 10px; border-top: 1px solid #00c070; }
+.cam-ruler .tick span { position: absolute; right: 12px; top: -7px; font-size: 10px; color: #00ff88; white-space: nowrap; }
+.cam-rowline { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed #ffdd00; pointer-events: none; display: none; }
+.cam-rowline span { position: absolute; right: 4px; top: -16px; background: rgba(10,20,28,0.92); color: #ffdd00; font-size: 11px; padding: 1px 5px; border: 1px solid #2f6b93; white-space: nowrap; }
 .status { color: #666; font-size: 12px; margin-top: 10px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .row input { background: #0a0a0f; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 6px 8px; width: 110px; }
@@ -405,7 +411,7 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
       <option value="1.5,0.5,2">Very sensitive</option>
     </select>
     <button id="findPeaksBtn">Find peaks</button>
-    <button id="calResetBtn">Reset to default</button>
+    <button id="calResetBtn">Reset / uncalibrate</button>
     <button id="applyCalBtn">Apply calibration</button>
   </div>
   <div id="peakTable"></div>
@@ -421,8 +427,8 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
     <input id="calNmInput" type="number" step="0.1" placeholder="known nm" style="width:110px">
     <button id="calAddBtn">Add point</button>
   </div>
-  <div class="status" id="selInfo">Click a peak on the graph below (or use ←/→) to select it.</div>
-  <div class="status" id="calMsg">Press Find peaks, then click a peak in the graph below and type its known wavelength (nm). The number on each marker is the same index as in the list. Assign at least 2 points (3+ lines spread across the graph is better), then press Apply. Points are stored in flash.</div>
+  <div class="status" id="selInfo">Click a peak on the graph or the camera image (or use ←/→) to select it.</div>
+  <div class="status" id="calMsg">Press Find peaks, then click a peak in the graph or click the exact row on the camera image, and type its known wavelength (nm). The number on each marker is the same index as in the list. Assign at least 2 points (3+ lines spread across the graph is better), then press Apply. Points are stored in flash.</div>
 </div>
 <canvas id="spectrumCanvas" width="640" height="300"></canvas>
 <div class="cam-box" style="margin-top:0">
@@ -436,9 +442,15 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
 <div class="cam-box">
   <h3>ðŸ“· Camera Snapshot</h3>
   <div class="cam-wrap">
-    <img id="camImg" src="/capture" alt="Camera">
+    <div class="cam-img-wrap">
+      <img id="camImg" src="/capture" alt="Camera">
+      <div id="camRowLine" class="cam-rowline" style="display:none">
+        <span id="camRowLabel"></span>
+      </div>
+    </div>
+    <div id="camRuler" class="cam-ruler"></div>
   </div>
-  <div class="status" id="axisStatus">Auto-refreshes every 1 second. Yellow line = measured center, thin edges = averaged columns.</div>
+  <div class="status" id="axisStatus">Auto-refreshes every 1 second. Yellow vertical line = measured center. Hover the image to show a row line, then click to pick that exact row (no auto-detect). The green ruler shows row 0-479.</div>
 </div>
 <div class="cam-box" style="margin-top:20px">
   <h3>Camera controls</h3>
@@ -963,13 +975,15 @@ async function update() {
             ' | combine: ' + j.combine;
         document.getElementById('calStatus').textContent =
             (j.calActive ? ('Calibration: ' + j.calCount + ' measured points')
-                         : 'Calibration: default 2-point') +
+                         : 'Calibration: not calibrated (fallback)') +
             ' | axis ' + j.nmStart.toFixed(0) + '-' + j.nmEnd.toFixed(0) + ' nm';
         const aIn = document.getElementById('axisAInput');
         const bIn = document.getElementById('axisBInput');
         if (document.activeElement !== aIn) aIn.value = j.axisA.toFixed(4);
         if (document.activeElement !== bIn) bIn.value = j.axisB.toFixed(1);
+        const prevSpecLen = specLen;
         specLen = j.specLen || 480;
+        if (specLen !== prevSpecLen) buildCamRuler();
         nmLo = (j.nmMin !== undefined) ? j.nmMin : 380;
         nmHi = (j.nmMax !== undefined) ? j.nmMax : 700;
         calPoints = j.calPoints || [];
@@ -1195,7 +1209,7 @@ function currentLamp() {
 function updateSelInfo() {
     const el = document.getElementById('selInfo');
     if (selPeak < 0 || selPeak >= detectedPeaks.length) {
-        el.textContent = 'Click a peak on the graph below (or use ←/→) to select it.';
+        el.textContent = 'Click a peak on the graph or the camera image (or use ←/→) to select it.';
         return;
     }
     const p = detectedPeaks[selPeak];
@@ -1208,7 +1222,11 @@ function updateSelInfo() {
 function renderPeakTable() {
     const box = document.getElementById('peakTable');
     box.innerHTML = '';
-    if (detectedPeaks.length === 0) return;
+    if (detectedPeaks.length === 0) {
+        updateSelInfo();
+        updateCamRowLine();
+        return;
+    }
 
     const lamp = currentLamp();
     const lines = lamp ? lamp.lines : [];
@@ -1217,7 +1235,8 @@ function renderPeakTable() {
         const row = document.createElement('div');
         row.className = 'prow' + (i === selPeak ? ' sel' : '');
         row.addEventListener('click', function (ev) {
-            if (ev.target.tagName === 'SELECT' || ev.target.tagName === 'INPUT') return;
+            if (ev.target.tagName === 'SELECT' || ev.target.tagName === 'INPUT' ||
+                ev.target.tagName === 'BUTTON') return;
             selPeak = i;
             renderPeakTable();
             redraw();
@@ -1307,9 +1326,32 @@ function renderPeakTable() {
             tag.textContent = '✓';
             row.appendChild(tag);
         }
+
+        // Delete this peak from the list (one at a time). The checkbox only
+        // excludes a peak from Apply; this removes it completely.
+        const del = document.createElement('button');
+        del.textContent = '×';
+        del.title = 'Delete this peak';
+        del.style.background = '#4a1414';
+        del.style.color = '#ffb3b3';
+        del.style.border = '1px solid #a33';
+        del.style.borderRadius = '4px';
+        del.style.padding = '2px 7px';
+        del.style.cursor = 'pointer';
+        del.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            detectedPeaks.splice(i, 1);
+            if (selPeak === i) selPeak = -1;
+            else if (selPeak > i) selPeak--;
+            renderPeakTable();
+            redraw();
+        });
+        row.appendChild(del);
+
         box.appendChild(row);
     });
     updateSelInfo();
+    updateCamRowLine();
 }
 
 async function findPeaks() {
@@ -1476,13 +1518,14 @@ async function applyCalibration() {
 async function resetCalibration() {
     const el = document.getElementById('calMsg');
     try {
-        const r = await fetch('/cal/reset');
+        const r = await fetch('/cal/uncalibrate');
         const j = await r.json();
         if (!j.ok) throw new Error(j.err || 'reset failed');
         detectedPeaks = [];
         selPeak = -1;
         renderPeakTable();
-        el.textContent = 'Reset to the default 2-point mapping';
+        el.textContent = 'Calibration cleared - not calibrated (fallback mapping). ' +
+                         'Pick rows on the camera image to start a manual calibration.';
         el.style.color = '#00ff88';
         update();
     } catch (e) {
@@ -1639,8 +1682,114 @@ document.getElementById('axisSetBtn').addEventListener('click', function () {
     axisCmd('/axis/set?a=' + encodeURIComponent(a) + '&b=' + encodeURIComponent(b));
 });
 
+// ---- Camera row ruler + click-to-pick --------------------------------
+// The snapshot is 640x480; row 0..479 maps directly to the extracted
+// spectrum. Hovering shows a horizontal line, clicking adds that exact
+// row as a calibration peak (no snap to the brightest pixel).
+const camImgEl = document.getElementById('camImg');
+const camRowLine = document.getElementById('camRowLine');
+const camRowLabel = document.getElementById('camRowLabel');
+const camRuler = document.getElementById('camRuler');
+let camHoverRow = -1;
+
+function buildCamRuler() {
+    camRuler.innerHTML = '';
+    for (let i = 0; i <= 8; i++) {
+        const frac = i / 8;
+        const row = Math.round(frac * (specLen - 1));
+        const tick = document.createElement('div');
+        tick.className = 'tick';
+        tick.style.top = (frac * 100) + '%';
+        const label = document.createElement('span');
+        label.textContent = String(row);
+        tick.appendChild(label);
+        camRuler.appendChild(tick);
+    }
+}
+
+function camRowFromEvent(ev) {
+    const rect = camImgEl.getBoundingClientRect();
+    if (rect.height <= 0) return -1;
+    const y = ev.clientY - rect.top;
+    if (y < 0 || y > rect.height) return -1;
+    const row = Math.round((y / rect.height) * (specLen - 1));
+    return Math.max(0, Math.min(specLen - 1, row));
+}
+
+function showCamRow(row) {
+    if (row < 0 || row > specLen - 1) {
+        camRowLine.style.display = 'none';
+        return;
+    }
+    camRowLine.style.display = 'block';
+    camRowLine.style.top = ((row / (specLen - 1)) * 100) + '%';
+    camRowLabel.textContent = 'row ' + row + '  ' + pixelToNmJs(row).toFixed(1) + ' nm';
+    camRowLabel.style.top = (row < 18) ? '2px' : '-16px';
+}
+
+function updateCamRowLine() {
+    if (camHoverRow >= 0) { showCamRow(camHoverRow); return; }
+    if (selPeak >= 0 && selPeak < detectedPeaks.length) {
+        showCamRow(Math.round(detectedPeaks[selPeak].px));
+    } else {
+        showCamRow(-1);
+    }
+}
+
+function pixelValueAt(row) {
+    if (pixelData && pixelData.length > 1) {
+        const f = row / (specLen - 1) * (pixelData.length - 1);
+        const i = Math.min(pixelData.length - 2, Math.max(0, Math.floor(f)));
+        const t = f - i;
+        return pixelData[i] * (1 - t) + pixelData[i + 1] * t;
+    }
+    return specValueAt(row);
+}
+
+camImgEl.addEventListener('mousemove', function (ev) {
+    camHoverRow = camRowFromEvent(ev);
+    updateCamRowLine();
+});
+camImgEl.addEventListener('mouseleave', function () {
+    camHoverRow = -1;
+    updateCamRowLine();
+});
+camImgEl.addEventListener('click', function (ev) {
+    const row = camRowFromEvent(ev);
+    if (row < 0) return;
+
+    // If the click lands on an existing peak, select it; otherwise add the
+    // exact row under the cursor (no auto-detect of the brightest point).
+    let idx = -1, best = 1.6;
+    for (let i = 0; i < detectedPeaks.length; i++) {
+        const d = Math.abs(detectedPeaks[i].px - row);
+        if (d < best) { best = d; idx = i; }
+    }
+    if (idx < 0) {
+        detectedPeaks.push({
+            px: row,
+            nm: pixelToNmJs(row),
+            val: pixelValueAt(row),
+            prom: 0,
+            use: false,
+            line: null
+        });
+        detectedPeaks.sort(function (a, b) { return a.px - b.px; });
+        idx = detectedPeaks.findIndex(function (q) { return Math.abs(q.px - row) < 0.01; });
+    }
+    selPeak = idx;
+    renderPeakTable();
+    redraw();
+    const msg = document.getElementById('calMsg');
+    msg.textContent = 'Picked row ' + row + ' from the camera (exact row, no auto-detect). ' +
+                      'Assign its known wavelength or a lamp line.';
+    msg.style.color = '#00ff88';
+});
+
+buildCamRuler();
+
 function updateCam() {
-    document.getElementById('camImg').src='/capture?t='+Date.now();
+    camImgEl.src='/capture?t='+Date.now();
 }
 
 setInterval(update,500);
@@ -2330,6 +2479,8 @@ static void sendCalibrationJson(bool ok, const char *err) {
     out += String(calPointCount);
     out += ",\"active\":";
     out += wavelengthCalibrationActive() ? "true" : "false";
+    out += ",\"uncalibrated\":";
+    out += wavelengthCalibrationActive() ? "false" : "true";
     out += ",\"nmStart\":";
     out += String(pixelToNm(0.0f), 1);
     out += ",\"nmEnd\":";
@@ -2642,6 +2793,22 @@ void handleCalReset() {
     sendCalibrationJson(true, nullptr);
 }
 
+// Clear the measured calibration completely: the firmware falls back to
+// the compile-time 2-point mapping and the UI reports "not calibrated".
+// Also removes the mirrored /calibration.csv record so the reset is not
+// mistaken for a saved calibration.
+void uncalibrateWavelength() {
+    clearWavelengthCalibration();
+    saveWavelengthCalibration();
+    if (datasetFS != nullptr) datasetFS->remove(CAL_RECORD_PATH);
+    Serial.println("Wavelength calibration cleared (uncalibrated)");
+}
+
+void handleCalUncalibrate() {
+    uncalibrateWavelength();
+    sendCalibrationJson(true, nullptr);
+}
+
 // Download the saved calibration table: one row per measured pixel peak
 // and its assigned wavelength. The same table is mirrored to flash as
 // /calibration.csv whenever the calibration is saved.
@@ -2944,6 +3111,7 @@ void setup() {
     server.on("/cal/match", HTTP_GET, handleCalMatch);
     server.on("/cal/set", HTTP_GET, handleCalSet);
     server.on("/cal/reset", HTTP_GET, handleCalReset);
+    server.on("/cal/uncalibrate", HTTP_GET, handleCalUncalibrate);
     server.on("/calibration.csv", HTTP_GET, handleCalibrationCsv);
     server.on("/cal/peaks.csv", HTTP_GET, handleCalPeaksCsv);
     server.on("/pixels", HTTP_GET, handlePixels);
@@ -3001,7 +3169,7 @@ void setup() {
     gfx->flush();
 
     Serial.println("Setup complete. Starting capture...");
-    Serial.println("Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align, i=flip spectrum order, m=calibration menu, w=wavelength peaks, g=graph mode");
+    Serial.println("Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align, i=flip spectrum order, m=calibration menu, w=wavelength peaks, r=uncalibrate wavelength, g=graph mode");
 }
 
 // ============================================================
@@ -3535,6 +3703,7 @@ void handleCalButton() {
 //   a = auto align (fit + lock), i = flip spectrum row order,
 //   m = open/close the on-screen calibration menu (BOOT then navigates),
 //   w = wavelength calibration report (points + detected peaks),
+//   r = clear/uncalibrate the wavelength table,
 //   g = switch the LCD graph between wavelength and pixel row
 static void printCalibrationReport() {
     Serial.printf("Wavelength calibration: %s, %d points\n",
@@ -3578,6 +3747,8 @@ void handleSerialCommands() {
             else openMenu();
         } else if (c == 'w' || c == 'W') {
             printCalibrationReport();
+        } else if (c == 'r' || c == 'R') {
+            uncalibrateWavelength();
         } else if (c == 'g' || c == 'G') {
             toggleGraphMode();
         }
