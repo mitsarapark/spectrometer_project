@@ -39,6 +39,9 @@
 - **กราฟที่สอง (pixel vs intensity 0-255)**: ปุ่ม **GRAPH** บนจอ (top-right) / serial `g` สลับกับกราฟ wavelength; เว็บมี canvas ที่สอง + `/pixels` (JSON 480 จุด)
 - **ปรับกล้อง**: หน้าเว็บ Camera controls + หน้า **CAMERA** ในเมนูบนจอ (exposure/gain/brightness/contrast/saturation/sharpness/denoise/mirror/flip) เก็บ NVS namespace `cam`
 - **บันทึกต่อ pixel**: `/pixels.csv` (pixel, nm, R, G, B, intensity ครบ 480 แถว)
+- **ดาวน์โหลด spectrum อย่างเดียว**: `/spectrum.csv` (`wavelength_nm,intensity`, ไม่มี concentration; `?points=N`) + ปุ่มบนเว็บ
+- **ซ่อนเส้น axis / ดาวน์โหลดภาพกล้อง**: `/capture?overlay=0` + `/capture?download=1` พร้อม toggle/ปุ่มบนเว็บ
+- **ดาวน์โหลดค่ากล้อง**: `/cam?download=1` (JSON: exposure/gain/brightness/contrast/saturation/sharpness/denoise/mirror/flip)
 - **บันทึก calibration**: `/calibration.csv` (pixel peak ↔ nm, mirror ลง flash ทุกครั้งที่ save) + `/cal/peaks.csv` (peak ที่ตรวจได้) + ตาราง saved points บนเว็บ
 - **เลือก row จากภาพกล้อง (เว็บ)**: เลื่อนเมาส์บนภาพ → เส้นเหลืองตาม row + ป้าย row/nm; คลิก = เพิ่มจุดที่ row นั้นตรง ๆ (ไม่ snap ไปจุดสว่างสุด) พร้อม ruler row 0–479 ข้างภาพ
 - **ลบ peak ทีละตัว**: ปุ่ม `×` ในตาราง Find peaks (checkbox ยังใช้แค่เลือก/ไม่เลือกตอน Apply)
@@ -241,7 +244,7 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 |---|---|
 | `/` | หน้าเว็บ (กราฟ + ภาพกล้อง + overlay + Axis trim + Dataset panel) |
 | `/data` | JSON: `peak`, `peakNm`, `max`, `scale`, `nmStart/End`, `nmMin/Max`, `specLen`, `calCount`, `calActive`, `calPoints`, `axisA/B/On`, `invert`, `orientKnown`, `combine`, `col`, `colRange`, `modelReady`, `hasPred`, `pred`, `modelUnit`, `samples`, `fps`, `spectrum[160]` |
-| `/capture` | JPEG snapshot |
+| `/capture` | JPEG snapshot; `?overlay=0` (หรือ `?hideaxis=1`) ซ่อนเส้น center/ขอบที่ตรวจได้; `?download=1` บังคับดาวน์โหลดเป็น `camera.jpg` |
 | `/record?conc=<value>` | บันทึกแถว CSV (ปฏิเสธถ้าสเปกตรัมเก่า > 3 s หรือ `conc` ไม่ใช่ตัวเลข/ติดลบ) |
 | `/dataset.csv` | ดาวน์โหลด CSV |
 | `/dataset/clear` | ล้าง dataset |
@@ -265,7 +268,8 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | `/cal/peaks.csv` | ดาวน์โหลด peak ที่ตรวจได้ (`pixel,wavelength_nm,intensity,prominence`; รับ `thr`,`prom`,`minsep`,`max`) |
 | `/pixels` | JSON ความเข้มรวมราย pixel ครบ `SPECTRUM_LEN` (480) + `peakPx`,`peakNm`,`scale` (255) สำหรับกราฟ pixel |
 | `/pixels.csv` | ดาวน์โหลด snapshot ราย pixel (`pixel,wavelength_nm,r,g,b,intensity`) |
-| `/cam` | JSON ค่าตั้งกล้องปัจจุบัน (`exposure`,`gain`,`brightness`,`contrast`,`saturation`,`sharpness`,`denoise`,`hmirror`,`vflip`) |
+| `/spectrum.csv` | ดาวน์โหลด spectrum อย่างเดียว (`wavelength_nm,intensity`, ไม่มี concentration); `?points=N` เลือกจำนวนแถว (ค่าเริ่มต้น 480) |
+| `/cam` | JSON ค่าตั้งกล้องปัจจุบัน (`exposure`,`gain`,`brightness`,`contrast`,`saturation`,`sharpness`,`denoise`,`hmirror`,`vflip`); `?download=1` ดาวน์โหลดเป็น `camera_settings.json` |
 | `/cam/set?exposure=&gain=&...` | ปรับค่ากล้อง (clamp ตามช่วง sensor, saturation ≥0), apply + เก็บ NVS `cam` |
 | `/cam/reset` | กลับค่า default (`MANUAL_EXPOSURE`/`MANUAL_GAIN`, sat 0, sharp -2) |
 | `/ping` | `pong` (ทดสอบเร็ว) |
@@ -288,6 +292,10 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | เว็บ: hover/click ภาพกล้อง | เส้นเหลืองตาม row ใต้เมาส์; คลิก = เพิ่มจุด calibration ที่ row นั้นตรง ๆ (ไม่ snap จุดสว่างสุด) + ruler row 0–479 |
 | เว็บ: ปุ่ม `×` ในตาราง peak | ลบ peak ที่ Find peaks ตรวจได้ทีละตัว |
 | เว็บ: **Reset / uncalibrate** | ล้างจุด calibration กลับเป็น uncalibrated |
+| เว็บ: **Show detected axis** | ซ่อน/แสดงเส้น center + ขอบบนภาพกล้อง (`/capture?overlay=`) |
+| เว็บ: **Download image** | ดาวน์โหลดภาพ JPEG จากกล้อง (ตามสถานะ overlay) |
+| เว็บ: **Download settings** | ดาวน์โหลดค่ากล้อง (`/cam?download=1`) |
+| เว็บ: **Download spectrum CSV** | ดาวน์โหลด `wavelength_nm,intensity` ไม่มี concentration (`/spectrum.csv`) |
 | Serial `c` | axis calibration (lock แนว) |
 | Serial `a` | auto align ครั้งเดียว (fit + lock + NVS) |
 | Serial `d` | dark frame |

@@ -62,6 +62,9 @@ Camera (RGB565 VGA 640x480)
 - [x] ลบ peak ที่ Find peaks ตรวจได้ทีละตัวด้วยปุ่ม `×` ในตาราง
 - [x] Reset/uncalibrate: ปุ่ม Reset / uncalibrate, `/cal/uncalibrate`, serial `r` → ล้างจุด calibration กลับเป็น uncalibrated
 - [x] Calibration points ไม่จำกัด 380–700 และไม่ต้องเรียง nm ขึ้น; firmware sort ตาม pixel เอง, จุดที่เลือกใหม่ต่อท้ายตาราง (ไม่แทรก/แทนด้านบน)
+- [x] ดาวน์โหลด spectrum อย่างเดียว `/spectrum.csv` (`wavelength_nm,intensity`, ไม่มี concentration) + ปุ่มบนเว็บ
+- [x] ซ่อน/แสดงเส้น detected axis บนภาพกล้อง (`/capture?overlay=0`) + ดาวน์โหลดภาพกล้อง (`/capture?download=1`)
+- [x] ดาวน์โหลดค่ากล้อง (`/cam?download=1` เป็น `camera_settings.json`)
 - [x] Training pipeline (`ml/train_model.py`) แบบ PLSR และ linear (ridge/OLS) + data augmentation + export header เดียวกัน
 - [x] On-device inference (dot product) + แสดงผลบน LCD และเว็บ
 - [x] ปุ่ม PREDICT บนจอ (touch) + BOOT สำรอง
@@ -199,3 +202,4 @@ python train_model.py --csv dataset.csv --model both --unit "%"
 - เพิ่มเมนู calibrate บนจอ (ปุ่ม MENU, touch หรือ BOOT navigate) พร้อม preset หลอด reference + matcher แบบ affine RANSAC — calibrate ได้แม้เปิดเว็บไม่ได้
 - เพิ่มกราฟ pixel vs intensity (ปุ่ม GRAPH/serial `g`) ทั้ง LCD/เว็บ, ปรับกล้องจากเว็บ + หน้า CAMERA บนจอ (NVS `cam`), `/pixels` + `/pixels.csv`, และบันทึก/ดาวน์โหลด `/calibration.csv` + `/cal/peaks.csv`
 - เพิ่มเลือก row จากภาพกล้อง (hover/click ตามเมาส์ ไม่ snap), ruler row 0–479 ข้างภาพ, ลบ peak ทีละตัว, reset/uncalibrate (`/cal/uncalibrate`, serial `r`)
+- เพิ่มดาวน์โหลด spectrum-only (`/spectrum.csv`), toggle ซ่อน detected axis (`/capture?overlay=0`), ดาวน์โหลดภาพกล้อง (`/capture?download=1`) และค่ากล้อง (`/cam?download=1`)

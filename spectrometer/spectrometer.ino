@@ -436,6 +436,7 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
   <div class="status" id="pxStatus">pixel: --</div>
   <div class="row" style="margin-bottom:10px">
     <a href="/pixels.csv"><button>Download pixel CSV (480 px)</button></a>
+    <a href="/spectrum.csv"><button>Download spectrum CSV (no concentration)</button></a>
   </div>
   <canvas id="pixelCanvas" width="640" height="280"></canvas>
 </div>
@@ -451,6 +452,10 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
     <div id="camRuler" class="cam-ruler"></div>
   </div>
   <div class="status" id="axisStatus">Auto-refreshes every 1 second. Yellow vertical line = measured center. Hover the image to show a row line, then click to pick that exact row (no auto-detect). The green ruler shows row 0-479.</div>
+  <div class="row" style="margin-top:8px">
+    <label><input id="camAxisToggle" type="checkbox" checked> Show detected axis</label>
+    <button id="camDownloadBtn">Download image</button>
+  </div>
 </div>
 <div class="cam-box" style="margin-top:20px">
   <h3>Camera controls</h3>
@@ -480,6 +485,7 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
     <button id="camApplyBtn">Apply camera</button>
     <button id="camResetBtn">Reset camera</button>
     <button id="camRefreshBtn">Refresh</button>
+    <a href="/cam?download=1"><button>Download settings</button></a>
   </div>
   <div class="status" id="camStatus">--</div>
 </div>
@@ -1687,7 +1693,9 @@ const camImgEl = document.getElementById('camImg');
 const camRowLine = document.getElementById('camRowLine');
 const camRowLabel = document.getElementById('camRowLabel');
 const camRuler = document.getElementById('camRuler');
+const camAxisToggle = document.getElementById('camAxisToggle');
 let camHoverRow = -1;
+let showAxisOverlay = true;
 
 function buildCamRuler() {
     camRuler.innerHTML = '';
@@ -1783,10 +1791,27 @@ camImgEl.addEventListener('click', function (ev) {
     msg.style.color = '#00ff88';
 });
 
+camAxisToggle.addEventListener('change', function () {
+    showAxisOverlay = camAxisToggle.checked;
+    updateCam();
+});
+
+function downloadCameraImage() {
+    const a = document.createElement('a');
+    a.href = '/capture?download=1&overlay=' + (showAxisOverlay ? '1' : '0') +
+             '&t=' + Date.now();
+    a.download = 'camera.jpg';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+}
+document.getElementById('camDownloadBtn').addEventListener('click', downloadCameraImage);
+
 buildCamRuler();
 
 function updateCam() {
-    camImgEl.src='/capture?t='+Date.now();
+    camImgEl.src = '/capture?overlay=' + (showAxisOverlay ? '1' : '0') +
+                   '&t=' + Date.now();
 }
 
 setInterval(update,500);
@@ -2058,7 +2083,15 @@ void handleCapture() {
         return;
     }
 
-    drawAxisOnFrame(fb);
+    // overlay=0 (or hideaxis=1) hides the detected-center line + band edges.
+    bool drawOverlay = true;
+    if (server.hasArg("overlay")) {
+        drawOverlay = server.arg("overlay").toInt() != 0;
+    }
+    if (server.hasArg("hideaxis")) {
+        drawOverlay = server.arg("hideaxis").toInt() == 0;
+    }
+    if (drawOverlay) drawAxisOnFrame(fb);
 
     uint8_t* jpg_buf = NULL;
     size_t jpg_len = 0;
@@ -2070,6 +2103,10 @@ void handleCapture() {
         return;
     }
 
+    if (server.hasArg("download")) {
+        server.sendHeader("Content-Disposition",
+                          "attachment; filename=\"camera.jpg\"");
+    }
     server.setContentLength(jpg_len);
     server.send(200, "image/jpeg", "");
     server.client().write(jpg_buf, jpg_len);
@@ -2110,6 +2147,10 @@ static void sendCameraJson(bool ok, const char *err) {
 }
 
 void handleCamGet() {
+    if (server.hasArg("download")) {
+        server.sendHeader("Content-Disposition",
+                          "attachment; filename=\"camera_settings.json\"");
+    }
     sendCameraJson(true, nullptr);
 }
 
@@ -2227,6 +2268,34 @@ void handlePixelsCsv() {
                  (double)i, (double)pixelToNm((float)i),
                  (double)spectrumSmoothR[i], (double)spectrumSmoothG[i],
                  (double)spectrumSmoothB[i], (double)spectrumCombined[i]);
+        server.sendContent(buf);
+    }
+    server.sendContent("");
+}
+
+// Download the current spectrum as a simple wavelength,intensity table.
+// No concentration column and no per-channel data: use /pixels.csv for the
+// full pixel/RGB snapshot and /dataset.csv for the labelled training set.
+// ?points=N resamples to N rows (default = SPECTRUM_LEN = 480).
+void handleSpectrumCsv() {
+    int points = server.hasArg("points") ? server.arg("points").toInt() : SPECTRUM_LEN;
+    if (points < 2) points = 2;
+    if (points > SPECTRUM_LEN) points = SPECTRUM_LEN;
+
+    server.sendHeader("Content-Disposition",
+                      "attachment; filename=\"spectrum.csv\"");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/csv", "");
+    server.sendContent("wavelength_nm,intensity\n");
+
+    for (int i = 0; i < points; i++) {
+        const int idx = (points > 1)
+                            ? i * (SPECTRUM_LEN - 1) / (points - 1)
+                            : 0;
+        char buf[64];
+        snprintf(buf, sizeof(buf), "%.1f,%.1f\n",
+                 (double)pixelToNm((float)idx),
+                 (double)spectrumCombined[idx]);
         server.sendContent(buf);
     }
     server.sendContent("");
@@ -3113,6 +3182,7 @@ void setup() {
     server.on("/cal/peaks.csv", HTTP_GET, handleCalPeaksCsv);
     server.on("/pixels", HTTP_GET, handlePixels);
     server.on("/pixels.csv", HTTP_GET, handlePixelsCsv);
+    server.on("/spectrum.csv", HTTP_GET, handleSpectrumCsv);
     server.on("/cam", HTTP_GET, handleCamGet);
     server.on("/cam/set", HTTP_GET, handleCamSet);
     server.on("/cam/reset", HTTP_GET, handleCamReset);
