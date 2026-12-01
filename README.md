@@ -71,7 +71,8 @@ python train_plsr.py --csv dataset.csv --unit "%"
 - ค่าเริ่มต้น map ทั้งคอลัมน์เป็น **380–700 nm** (`CAL_*`); calibrate จริงได้จากหน้า **Wavelength calibration**
   (ปิดไฟห้อง เปิดหลอด reference → Find peaks → กรอก nm จริง → Apply) โดยไม่ต้อง reflash
   หรือจาก **เมนูบนจอ** (MENU → Lamp preset → Calibrate wavelength) เมื่อเลือกหลอดจาก preset ไว้แล้ว
-- Calibration points ต้องอยู่ใน 380–700 nm และต้องเรียง px/nm ขึ้น; ต้องจัดลำดับ row (blue→red) ให้ถูกก่อน calibrate
+- Calibration points ไม่จำกัด 380–700 nm และไม่ต้องเรียง px/nm ขึ้น; firmware sort ตาม pixel เอง (ใช้ UV/IR ได้)
+  และจุดที่เลือกใหม่จะต่อท้ายตาราง ไม่แทรก/แทนด้านบน
 - Calibrate จาก preset บนจอต้องจับคู่เส้นหลอดได้ ≥3 เส้นและกระจาย ≥50 nm (เช่น fluorescent 405/436/546/577)
   ถ้าไม่ผ่านจะขึ้นข้อความบนจอและ**คงค่าเดิม**; เมนูเลือกหลอดอื่นได้เฉพาะที่บรรจุไว้ในโค้ด
 - Calibration อย่างเดียว **ไม่ต้องเทรนโมเดลใหม่** (feature ยังเป็น pixel index เดิม, เปลี่ยนแค่หัวตาราง nm)

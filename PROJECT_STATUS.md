@@ -61,6 +61,7 @@ Camera (RGB565 VGA 640x480)
 - [x] เลือก row จากภาพกล้องบนเว็บ: hover แสดงเส้น row + row/nm, click เพิ่มจุดที่ row ตรง ๆ (ไม่ auto-detect จุดสว่างสุด) + ruler row 0–479 ข้างภาพ
 - [x] ลบ peak ที่ Find peaks ตรวจได้ทีละตัวด้วยปุ่ม `×` ในตาราง
 - [x] Reset/uncalibrate: ปุ่ม Reset / uncalibrate, `/cal/uncalibrate`, serial `r` → ล้างจุด calibration กลับเป็น uncalibrated
+- [x] Calibration points ไม่จำกัด 380–700 และไม่ต้องเรียง nm ขึ้น; firmware sort ตาม pixel เอง, จุดที่เลือกใหม่ต่อท้ายตาราง (ไม่แทรก/แทนด้านบน)
 - [x] Training pipeline (`ml/train_model.py`) แบบ PLSR และ linear (ridge/OLS) + data augmentation + export header เดียวกัน
 - [x] On-device inference (dot product) + แสดงผลบน LCD และเว็บ
 - [x] ปุ่ม PREDICT บนจอ (touch) + BOOT สำรอง
@@ -106,7 +107,7 @@ Camera (RGB565 VGA 640x480)
 | `CAL_PIXEL_1/2` | 0 / 479 | fallback 2-point (เต็มคอลัมน์) |
 | `CAL_NM_1/2` | 380 / 700 nm | fallback 2-point (visible) |
 | `CAL_MAX_POINTS` | 8 | จำนวนจุดสูงสุดของ runtime calibration |
-| `SPEC_NM_MIN/MAX` | 380 / 700 nm | clamp ผล `pixelToNm()` |
+| `SPEC_NM_MIN/MAX` | 380 / 700 nm | ช่วง default ของ fallback (ไม่ clamp `pixelToNm()` แล้ว) |
 | `MANUAL_EXPOSURE` | 300 | ต้อง tune กับแสงจริง |
 | `MANUAL_GAIN` | 0 | ต้อง tune กับแสงจริง |
 | `DISPLAY_MAX_INTENSITY` | 300 | สเกลจอโหมด wavelength (ไม่ใช่ clamp ข้อมูล) |
@@ -152,7 +153,7 @@ python train_model.py --csv dataset.csv --model both --unit "%"
 ## 8. Known issues
 
 - ค่า fallback ยัง map เต็มคอลัมน์เป็น 380–700 nm — ใช้หน้า **Wavelength calibration** วัด 405/546 nm จากหลอดจริงแล้ว Apply (เก็บ NVS, ไม่ต้อง reflash)
-- Calibration points ต้องอยู่ใน 380–700 nm และเรียง px/nm ขึ้น; ต้องแก้ลำดับ row (blue→red) ก่อน calibrate
+- Calibration points ถูก sort ตาม pixel อัตโนมัติ; ค่า nm ไม่จำกัด 380–700 และไม่ต้องเรียงขึ้น (UV/IR ได้); แถวซ้ำถูกตัดทิ้ง — ไม่ต้องแก้ลำดับ row ก่อน calibrate แล้ว
 - การ auto-detect ลำดับ row ต้องมีทั้งปลายแดงและน้ำเงินในเฟรม; แหล่งกำเนิด monochromatic (เช่น LED เขียว) จะคงลำดับเดิมและรายงาน `orientKnown=false`
 - Touch: ย้ายไป bus **8/7 + Waveshare BSP** (`bsp_touch_init`) แล้ว — รอทดสอบบนฮาร์ดแวร์จริง
 - Axis calibration เก็บใน NVS (`Preferences` namespace `axis`) → คงอยู่ข้าม reboot; ถ้าย้ายแท่น/เปลี่ยนแสงต้อง calibrate ใหม่

@@ -16,7 +16,7 @@
 
 **เครื่องมือที่เพิ่มแล้ว (commit `feat: runtime N-point wavelength calibration`)**
 - `pixelToNm()` ใช้ตาราง runtime ได้สูงสุด `CAL_MAX_POINTS` = 8 จุด (piecewise-linear ผ่านทุกจุด,
-  extrapolate จาก segment หัว/ท้าย, clamp ใน `SPEC_NM_MIN..SPEC_NM_MAX`)
+  extrapolate จาก segment หัว/ท้าย; ไม่ clamp ช่วง 380–700 แล้ว)
 - เก็บใน NVS namespace `cal` (`n`, `px0..7`, `nm0..7`) → reboot แล้วยังอยู่ ไม่ต้อง reflash
 - หน้าเว็บ **Wavelength calibration**:
   - **Auto match** (แนะนำ) → เลือกหลอดจาก dropdown → `/cal/match?lamp=N` ใช้ `findSpectrumPeaksEx()` +
@@ -54,7 +54,8 @@
 **ข้อจำกัด**
 - `/cal/match` เป็นข้อเสนอเท่านั้น: matcher ยอมรับ hypothesis ที่บีบสเปกตรัมได้ (tolerance เป็น row) จึงอาจจับผิดหลอดได้
   3 จุดที่ residual ต่ำ — ต้องดู `weak`, `matched/of`, `missing` และ marker บนกราฟก่อนกด Apply
-- จุด calibration ต้องอยู่ใน 380–700 nm และต้องเพิ่มขึ้นทั้ง px และ nm; ถ้าต้องใช้ UV (เช่น 365 nm) ต้องขยาย `SPEC_NM_MIN` ก่อน
+- จุด calibration ไม่จำกัด 380–700 nm และไม่ต้องเพิ่มขึ้นทั้ง px และ nm; firmware sort ตาม pixel เองและตัดแถวซ้ำ
+  (ใช้ UV/IR เช่น 365 nm ได้โดยไม่ต้องขยาย `SPEC_NM_MIN`)
 - calibration อย่างเดียวไม่ต้องเก็บ dataset / เทรนโมเดลใหม่ เพราะ feature ยังเป็น pixel index เดิม (เปลี่ยนแค่หัวตาราง nm)
   แต่ถ้าเปลี่ยน exposure/gain/combine/axis ต้องเก็บใหม่ตามปกติ
 

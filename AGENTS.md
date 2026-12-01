@@ -160,7 +160,7 @@ esp_camera_fb_get() [RGB565 VGA 640x480]
 | `CAL_PIXEL_1/2` | 0 / 479 | fallback 2-point (เต็มคอลัมน์) |
 | `CAL_NM_1/2` | 380 / 700 | fallback 2-point (visible) |
 | `CAL_MAX_POINTS` | 8 | จำนวนจุดสูงสุดของ runtime calibration (NVS `cal`) |
-| `SPEC_NM_MIN/MAX` | 380 / 700 | clamp ผล `pixelToNm()` |
+| `SPEC_NM_MIN/MAX` | 380 / 700 | ช่วง default ของ fallback และแกนเริ่มต้น (ไม่ clamp `pixelToNm()` แล้ว) |
 | `MANUAL_EXPOSURE` | 300 | tune กับแสงจริง |
 | `MANUAL_GAIN` | 0 | tune กับแสงจริง |
 | `DISPLAY_MAX_INTENSITY` | 300 | สเกลจอ (ไม่ clamp ข้อมูล) |
@@ -213,10 +213,10 @@ Axis detection (`spectrum_processing.h`):
 - `/cal/match?lamp=N` ใช้ `findSpectrumPeaksEx()` + `matchLampLines()` แล้วคืน `points`,`matched/of`,
   `residualRows`,`spanNm`,`rowsPerNm`,`missing`,`weak`+`note` (เตือนเมื่อจับได้ <60% ของเส้น, span สั้น,
   หรือ dispersion ห่างจากตารางที่เก็บไว้เกิน 2 เท่า) — **ไม่บันทึก** จนกว่าจะกด Apply (`/cal/set`)
-- `/cal/set?points=<px>:<nm>,...` บันทึก 2-8 จุด (px/nm ต้องเพิ่มขึ้น และอยู่ใน `SPEC_NM_MIN..SPEC_NM_MAX`)
+- `/cal/set?points=<px>:<nm>,...` บันทึก 2-8 จุด (sort ตาม px; ค่า nm ไม่จำกัดช่วง 380-700 และไม่ต้องเรียงขึ้น; แถวซ้ำถูกตัดทิ้ง)
 - `/cal/reset` ล้างกลับไปใช้ 2-point fallback
 - `/spectrum/flip` / serial `i` จะ **mirror ตาราง cal** ตามลำดับ row และบันทึกทั้ง axis+cal พร้อมกัน
-- ลำดับ row ต้องเป็นน้ำเงิน→แดงก่อน calibrate ไม่งั้นจุดจะเรียง nm จากมากไปน้อยและถูก reject
+- ลำดับ row ไม่ต้องเป็นน้ำเงิน→แดงก่อน calibrate แล้ว (แต่กราฟ/สีจะอ่านง่ายกว่าถ้าเรียงถูก)
 
 **On-screen calibration menu** (`MENU` button ใน `display.h`, โลจิกใน `spectrometer.ino`):
 ใช้เมื่อเปิดเว็บไม่ได้ — เมนูมี 7 แถว: Axis calibrate / Dark frame / Flip row order / Auto row order /
@@ -258,7 +258,7 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | `/cal/peaks` | peak ที่ตรวจได้: `px`, `nm` (ตาม cal ปัจจุบัน), `val`, `prom`; รับ `thr`,`prom`,`minsep`,`max` (clamp ฝั่ง firmware) และ echo ค่าที่ใช้จริงกลับมา |
 | `/cal/lamps` | รายการ preset หลอด: `{"lamps":[{"name","lines":[nm,...]},...]}` (มาจาก `LAMP_PRESETS`; ว่างได้ = `lamps:[]`; หลอดที่มีเส้น <2 ถูกข้าม) |
 | `/cal/match?lamp=N` | ข้อเสนอ calibration จากหลอด preset (ไม่บันทึก): `points`, `matched/of`, `residualRows`, `spanNm`, `rowsPerNm`, `missing`, `weak`+`note`; ถ้าไม่มี preset → 400 |
-| `/cal/set?points=<px>:<nm>,...` | บันทึก 2-8 จุด (ต้องเรียง px/nm ขึ้น และอยู่ใน 380-700) |
+| `/cal/set?points=<px>:<nm>,...` | บันทึก 2-8 จุด (sort ตาม px; nm ไม่จำกัด 380-700 และไม่ต้องเรียงขึ้น; แถวซ้ำถูกตัด) |
 | `/cal/reset` | ล้าง calibration กลับไปใช้ `CAL_*` |
 | `/cal/uncalibrate` | ล้างจุด calibration + ลบ `/calibration.csv` (สถานะ uncalibrated; fallback 380–700) |
 | `/calibration.csv` | ดาวน์โหลดตาราง calibration ที่บันทึกไว้ (`pixel,wavelength_nm`; mirror ลง flash เป็น `/calibration.csv`) |
@@ -391,8 +391,8 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
   แม้ประกาศก่อนฟังก์ชันแล้วก็ตาม. ทางแก้: ประกาศ type ไว้บนสุดก่อนทุกฟังก์ชัน **และ/หรือ** เลี่ยงใช้ type นั้นใน
   signature (ส่ง index/pointer แทน) — เคสนี้คือ `matchLampLines(..., int lampIndex, ...)`
 - ค่า fallback ของ wavelength ยังเป็น 380–700 แบบ uncalibrated; ใช้หน้า **Wavelength calibration** วัดเส้นจริง (เช่น 405/546 nm) แล้วบันทึก — ไม่ต้อง reflash
-- Calibration points ต้องอยู่ใน `SPEC_NM_MIN..SPEC_NM_MAX` (380–700) และเรียง px/nm ขึ้น; ถ้าต้องใช้ UV (<380) ต้องขยาย macro ก่อน
-- เรียงลำดับ row (blue→red) ให้ถูกก่อน calibrate ไม่งั้นจุดจะถูก reject เพราะ nm เรียงกลับด้าน
+- Calibration points ถูก sort ตาม pixel อัตโนมัติ; ค่า nm ไม่จำกัด 380–700 และไม่ต้องเรียงขึ้น (ใช้ UV/IR ได้); แถวซ้ำถูกตัดทิ้ง
+- ไม่ต้องเรียงลำดับ row (blue→red) ก่อน calibrate แล้ว แต่กราฟ/สีจะอ่านง่ายกว่าถ้าเรียงถูก
 - Auto row order ต้องมีทั้งปลายแดง/น้ำเงิน; แหล่ง monochromatic จะคงค่าเดิม (`orientKnown=false`)
 - เมนูบนจอ (preset หลอด) ต้องมีเส้นของหลอดนั้น ≥3 เส้นและ span ≥50 nm; ถ้าไม่ผ่านจะขึ้นข้อความและคงตารางเดิม
   ถ้า `LAMP_PRESETS` ไม่มีหลอดที่ใช้ได้ calibrate ได้ 2 ทาง: หน้าเว็บ (Find peaks → คลิก peak → พิมพ์ nm → Apply)

@@ -930,9 +930,9 @@ inline const char *combineModeName() {
 // non-linear dispersion can be calibrated with 3+ known peaks.
 //
 // Pixel = index in the extracted spectrum (0..SPECTRUM_LEN-1, same order
-// as the graph: index 0 = blue end). Wavelengths must increase with the
-// pixel index. Results are clamped to the SPEC_NM_MIN..SPEC_NM_MAX
-// window, so calibration points must lie inside that window too.
+// as the graph: index 0 = blue end). Points are sorted by pixel, but the
+// wavelength values are accepted as entered (no 380-700 window, no
+// monotonic requirement) so UV/IR lines and manual entries also work.
 #ifndef CAL_MAX_POINTS
 #define CAL_MAX_POINTS 8
 #endif
@@ -949,35 +949,51 @@ void clearWavelengthCalibration() {
     calPointCount = 0;
 }
 
-// Sort by pixel, then require both pixel and wavelength to increase.
-// Returns false (and leaves the current table untouched) on bad input.
+// Sort by pixel and store. Wavelengths are not range-checked or required
+// to increase. Returns false only when fewer than 2 distinct pixels remain
+// (the current table is then left untouched).
 bool setWavelengthCalibration(const float *px, const float *nm, int n) {
     if (px == nullptr || nm == nullptr) return false;
     if (n < 0 || n > CAL_MAX_POINTS) return false;
 
     float tp[CAL_MAX_POINTS], tn[CAL_MAX_POINTS];
+    int m = 0;
     for (int i = 0; i < n; i++) {
-        tp[i] = px[i];
-        tn[i] = nm[i];
+        if (!isfinite(px[i]) || !isfinite(nm[i])) continue;
+        tp[m] = px[i];
+        tn[m] = nm[i];
+        m++;
     }
-    for (int i = 0; i < n - 1; i++) {
-        for (int j = 0; j < n - 1 - i; j++) {
+
+    // Ascending row order keeps the piecewise lookup simple.
+    for (int i = 0; i < m - 1; i++) {
+        for (int j = 0; j < m - 1 - i; j++) {
             if (tp[j] > tp[j + 1]) {
                 float t = tp[j]; tp[j] = tp[j + 1]; tp[j + 1] = t;
                 t = tn[j]; tn[j] = tn[j + 1]; tn[j + 1] = t;
             }
         }
     }
-    for (int i = 0; i < n; i++) {
-        if (tp[i] < 0.0f || tp[i] > (float)(SPECTRUM_LEN - 1)) return false;
-        if (tn[i] < SPEC_NM_MIN || tn[i] > SPEC_NM_MAX) return false;
-        if (i > 0 && (tp[i] - tp[i - 1] < 1e-3f || tn[i] <= tn[i - 1])) return false;
+
+    // Clamp the row to the sensor and drop duplicate rows (two wavelengths
+    // at the same pixel would divide by zero in pixelToNm).
+    int k = 0;
+    for (int i = 0; i < m; i++) {
+        float p = tp[i];
+        if (p < 0.0f) p = 0.0f;
+        if (p > (float)(SPECTRUM_LEN - 1)) p = (float)(SPECTRUM_LEN - 1);
+        if (k > 0 && (p - tp[k - 1]) < 1e-3f) continue;
+        tp[k] = p;
+        tn[k] = tn[i];
+        k++;
     }
-    for (int i = 0; i < n; i++) {
+    if (k < 2) return false;
+
+    for (int i = 0; i < k; i++) {
         calPointPx[i] = tp[i];
         calPointNm[i] = tn[i];
     }
-    calPointCount = n;
+    calPointCount = k;
     return true;
 }
 
@@ -1027,8 +1043,6 @@ inline float pixelToNm(float idx) {
             nm = (float)CAL_NM_1 + slope * (idx - (float)CAL_PIXEL_1);
         }
     }
-    if (nm < SPEC_NM_MIN) nm = SPEC_NM_MIN;
-    if (nm > SPEC_NM_MAX) nm = SPEC_NM_MAX;
     return nm;
 }
 

@@ -545,7 +545,6 @@ const ctx = canvas.getContext('2d');
 // is drawn correctly.
 let calPoints = [];
 let specLen = 480;
-let nmLo = 380, nmHi = 700;
 let curNmStart = 380, curNmEnd = 700;
 
 // ---- Calibration peak picking state ----
@@ -582,7 +581,7 @@ function pixelToNmJs(px) {
     } else {
         nm = curNmStart + (curNmEnd - curNmStart) * (px / (specLen - 1));
     }
-    return Math.min(nmHi, Math.max(nmLo, nm));
+    return nm;
 }
 
 // Cosmetic-only wavelength -> color mapping (380..780 nm), used for the
@@ -984,8 +983,6 @@ async function update() {
         const prevSpecLen = specLen;
         specLen = j.specLen || 480;
         if (specLen !== prevSpecLen) buildCamRuler();
-        nmLo = (j.nmMin !== undefined) ? j.nmMin : 380;
-        nmHi = (j.nmMax !== undefined) ? j.nmMax : 700;
         calPoints = j.calPoints || [];
         curNmStart = j.nmStart;
         curNmEnd = j.nmEnd;
@@ -1611,8 +1608,8 @@ canvas.addEventListener('click', function (ev) {
             px: row, nm: pixelToNmJs(row), val: specValueAt(row),
             prom: 0, use: false, line: null
         });
-        detectedPeaks.sort(function (a, b) { return a.px - b.px; });
-        selPeak = detectedPeaks.findIndex(function (q) { return Math.abs(q.px - row) < 0.01; });
+        // Append at the bottom (selection order), do not re-sort by row.
+        selPeak = detectedPeaks.length - 1;
     }
     renderPeakTable();
     redraw();
@@ -1774,8 +1771,8 @@ camImgEl.addEventListener('click', function (ev) {
             use: false,
             line: null
         });
-        detectedPeaks.sort(function (a, b) { return a.px - b.px; });
-        idx = detectedPeaks.findIndex(function (q) { return Math.abs(q.px - row) < 0.01; });
+        // Append at the bottom (selection order), do not re-sort by row.
+        idx = detectedPeaks.length - 1;
     }
     selPeak = idx;
     renderPeakTable();
@@ -2775,7 +2772,7 @@ void handleCalSet() {
         return;
     }
     if (!setWavelengthCalibration(px, nm, n)) {
-        sendCalibrationJson(false, "points must increase and stay inside 380-700 nm");
+        sendCalibrationJson(false, "need at least 2 distinct pixel rows");
         return;
     }
 
