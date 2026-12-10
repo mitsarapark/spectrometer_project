@@ -49,7 +49,7 @@ Camera (RGB565 VGA 640x480)
 - [x] กราฟ intensity vs wavelength (nm) บน LCD + color bar + peak/max/FPS
 - [x] กราฟที่สอง (pixel row vs intensity 0–255) ทั้งบน LCD และเว็บ; ปุ่ม **GRAPH** บนจอ / serial `g` สลับโหมดกราฟ
 - [x] แกน x ของกราฟ wavelength คงที่ **380–700 nm** และ plot ตาม `pixelToNm()` (ไม่ใช่ row index) — peak/marker อยู่ตรง nm จริงแม้ calibration เรียงกลับด้าน และแกนไม่สลับตามการ flip
-- [x] ปรับกล้องจากเว็บและเมนูบนจอ: exposure, gain, brightness, contrast, saturation, sharpness, denoise, mirror/flip (เก็บ NVS namespace `cam`)
+- [x] ปรับกล้องจากเว็บและเมนูบนจอ: exposure, gain, brightness, contrast, saturation, sharpness, denoise, mirror/flip (เก็บ NVS namespace `cam`; apply ผ่าน camera restart ใน `loop()` เพราะหลัง touch ยึดขา 8/7 เขียน register ตรง ๆ ไม่ได้ — ดู AGENTS.md §12)
 - [x] WiFi AP (`ITIM-project`) + WebServer
 - [x] หน้าเว็บแสดงกราฟ + ภาพกล้อง + เส้น/แถบแนวตั้งบอกคอลัมน์ที่วัด
 - [x] กราฟเว็บมี overlay ของ calibration: เส้นประต่อ peak (เขียว = กำหนดเส้นแล้ว, เทา = ยังไม่กำหนด, เหลือง = ที่เลือก), สามเหลี่ยมสีเขียวที่จุด cal ที่บันทึกไว้, tooltip row/nm/intensity

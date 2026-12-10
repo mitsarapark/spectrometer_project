@@ -224,6 +224,13 @@ CameraSettings camSettings = {
 bool          camSavePending = false;
 unsigned long camSaveAt      = 0;
 
+// Deferred camera re-init. Writing sensor registers directly after
+// initTouch() hangs ~1 s per setter (SCCB's bus lost pads 8/7 to Arduino
+// Wire), so /cam/set only saves NVS + queues this flag; loop() restarts
+// the camera (initCamera applies again, then initTouch re-owns the pads).
+bool          camApplyPending = false;
+unsigned long camApplyAt      = 0;
+
 // The x-axis is wavelength in nm via the 2-point calibration above
 // (placeholder until real reference lines are measured). Colors are
 // cosmetic (see wavelengthToRGB()).
@@ -925,7 +932,7 @@ function setCamFields(j) {
     document.getElementById('camVf').checked = !!j.vflip;
     const el = document.getElementById('camStatus');
     el.textContent = 'exposure ' + j.exposure + ', gain ' + j.gain +
-                     ' (stored in flash)';
+                     (j.applying ? ' (restarting camera...)' : ' (stored in flash)');
     el.style.color = '#00ff88';
 }
 
@@ -1904,26 +1911,36 @@ void saveCameraSettings() {
 // Push the current settings to the sensor. Saturation stays >= 0: the ISP
 // pulls R/G/B towards grey at negative values, which blurs the spectral
 // channels together (see the note in initCamera).
+// Only valid while the SCCB owns pads 8/7 (i.e. inside initCamera, before
+// initTouch); returns false if any setter reports a bus error.
 bool applyCameraSettings() {
     sensor_t *s = esp_camera_sensor_get();
     if (s == NULL) return false;
 
-    s->set_brightness(s, camSettings.brightness);
-    s->set_contrast(s, camSettings.contrast);
-    s->set_saturation(s, camSettings.saturation);
-    s->set_sharpness(s, camSettings.sharpness);
-    s->set_denoise(s, camSettings.denoise);
-
-    s->set_aec_value(s, camSettings.exposure);
-    s->set_agc_gain(s, camSettings.gain);
-
-    s->set_hmirror(s, camSettings.hmirror);
-    s->set_vflip(s, camSettings.vflip);
-    return true;
+    struct Setter { const char *name; int (*fn)(sensor_t *, int); int value; };
+    const Setter setters[] = {
+        {"brightness", s->set_brightness, camSettings.brightness},
+        {"contrast",   s->set_contrast,   camSettings.contrast},
+        {"saturation", s->set_saturation, camSettings.saturation},
+        {"sharpness",  s->set_sharpness,  camSettings.sharpness},
+        {"denoise",    s->set_denoise,    camSettings.denoise},
+        {"aec_value",  s->set_aec_value,  camSettings.exposure},
+        {"agc_gain",   s->set_agc_gain,   camSettings.gain},
+        {"hmirror",    s->set_hmirror,    camSettings.hmirror},
+        {"vflip",      s->set_vflip,      camSettings.vflip},
+    };
+    bool ok = true;
+    for (const Setter &st : setters) {
+        if (st.fn(s, st.value) < 0) {
+            Serial.printf("Camera setter failed: %s=%d\n", st.name, st.value);
+            ok = false;
+        }
+    }
+    return ok;
 }
 
 bool initCamera() {
-    camera_config_t config;
+    camera_config_t config = {};
     config.ledc_channel = LEDC_CHANNEL_0;
     config.ledc_timer = LEDC_TIMER_0;
     config.pin_pwdn = PWDN_GPIO_NUM;
@@ -1979,8 +1996,8 @@ bool initCamera() {
     // saturation, sharpness, denoise and mirror/flip.
     applyCameraSettings();
 
-    Serial.printf("Camera initialized (MANUAL): exposure=%d gain=%d\n",
-                  camSettings.exposure, camSettings.gain);
+    Serial.printf("Camera initialized (MANUAL): PID=0x%04x exposure=%d gain=%d\n",
+                  s->id.PID, camSettings.exposure, camSettings.gain);
     return true;
 }
 
@@ -2174,6 +2191,8 @@ static void sendCameraJson(bool ok, const char *err) {
     out += String(camSettings.hmirror);
     out += ",\"vflip\":";
     out += String(camSettings.vflip);
+    out += ",\"applying\":";
+    out += camApplyPending ? "true" : "false";
     if (err != nullptr) {
         out += ",\"err\":\"";
         out += err;
@@ -2226,12 +2245,13 @@ void handleCamSet() {
         camSettings.vflip = clampInt(server.arg("vflip").toInt(), 0, 1);
     }
 
-    if (!applyCameraSettings()) {
-        sendCameraJson(false, "camera sensor not ready");
-        return;
-    }
+    // Do NOT write sensor registers here: initTouch() owns pads 8/7 now, so
+    // SCCB writes time out ~1 s each and freeze the web server. Persist and
+    // queue a camera restart for loop() instead (see camApplyPending).
     saveCameraSettings();
-    Serial.printf("Camera set: exp=%d gain=%d bri=%d con=%d sat=%d sha=%d den=%d\n",
+    camApplyPending = true;
+    camApplyAt = millis();
+    Serial.printf("Camera set (queued, restarting camera): exp=%d gain=%d bri=%d con=%d sat=%d sha=%d den=%d\n",
                   camSettings.exposure, camSettings.gain, camSettings.brightness,
                   camSettings.contrast, camSettings.saturation,
                   camSettings.sharpness, camSettings.denoise);
@@ -2248,9 +2268,10 @@ void handleCamReset() {
     camSettings.denoise    = 0;
     camSettings.hmirror    = 0;
     camSettings.vflip      = 0;
-    applyCameraSettings();
     saveCameraSettings();
-    Serial.println("Camera settings reset to defaults");
+    camApplyPending = true;
+    camApplyAt = millis();
+    Serial.println("Camera settings reset to defaults (queued, restarting camera)");
     sendCameraJson(true, nullptr);
 }
 
@@ -3644,9 +3665,9 @@ static void toggleGraphMode() {
     Serial.printf("Graph mode: %s\n", graphMode == 0 ? "wavelength" : "pixel");
 }
 
-// Apply a camera change and queue one NVS write after the taps settle.
+// Queue one NVS write + camera restart after the taps settle. No direct
+// register writes here (SCCB loses pads 8/7 to Wire after initTouch).
 static void queueCameraSave() {
-    applyCameraSettings();
     camSavePending = true;
     camSaveAt = millis();
 }
@@ -3908,6 +3929,24 @@ void handleTouchButton() {
     }
 }
 
+// Re-init the camera so initCamera() can write the new settings while the
+// SCCB still owns pads 8/7, then hand the pads back to touch/TCA. On
+// failure the values are already in NVS, so a plain reboot also works.
+static bool restartCameraWithSettings() {
+    esp_camera_deinit();
+    if (!initCamera()) {
+        Serial.println("Camera re-init failed -> restarting");
+        ESP.restart();
+        return false;
+    }
+    initTouch();
+    resetTemporalBuffer();
+    lastFrameTime = 0;
+    Serial.printf("Camera settings applied (exp=%d gain=%d)\n",
+                  camSettings.exposure, camSettings.gain);
+    return true;
+}
+
 // ============================================================
 // LOOP
 // ============================================================
@@ -3957,12 +3996,22 @@ void loop() {
         Serial.printf("Axis trim saved: a=%.4f b=%.1f\n", specSlope, specIntercept);
     }
 
-    // Same deferred write for camera-menu taps.
+    // Same deferred write for camera-menu taps; then queue the restart
+    // (already past the 250 ms HTTP flush delay, so it runs this pass).
     if (camSavePending && now - camSaveAt > 1500) {
         saveCameraSettings();
         camSavePending = false;
+        camApplyPending = true;
+        camApplyAt = now - 300;
         Serial.printf("Camera settings saved: exp=%d gain=%d\n",
                       camSettings.exposure, camSettings.gain);
+    }
+
+    // Apply queued camera changes by restarting the camera. The delay
+    // lets the /cam/set HTTP response flush before the frame stops.
+    if (camApplyPending && now - camApplyAt > 250) {
+        camApplyPending = false;
+        restartCameraWithSettings();
     }
 
     // Spectrum update at a fixed interval

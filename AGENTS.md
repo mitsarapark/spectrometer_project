@@ -391,6 +391,7 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 - **Touch**: แก้เป็น bus **8/7 + BSP** แล้ว (เดิม 21/22 ผิด) — ถ้ายังไม่ขึ้นให้ดู log `Touch 0x3B:` ตอนบูต และ fallback ไป BOOT
 - **ปุ่มจริงยังไม่ผูก**: BOOT อาจเสีย, ต้องตั้ง `DARKFRAME_BUTTON_PIN`/`CAL_BUTTON_PIN` ให้ตรง
 - **Camera settings**: เก็บใน NVS namespace `cam`; saturation ถูก clamp 0..2 (ค่าลบทำให้ ISP ผสม R/G/B) — เปลี่ยน exposure/gain/brightness แล้วต้องประเมิน/เก็บ dataset ใหม่ถ้าจะเทรนโมเดล
+- **Camera apply = restart**: หลัง `initTouch()` ขา 8/7 เป็นของ Arduino Wire (I2C0) ส่วน SCCB อยู่ I2C1 → เขียน register กล้องตรง ๆ จะ timeout ~1 วิ/setter และเว็บค้าง (loop task เดียวกัน) ดังนั้น `/cam/set`, `/cam/reset` และเมนู CAMERA แค่บันทึก NVS + ตั้ง `camApplyPending`; `loop()` เรียก `restartCameraWithSettings()` (deinit→`initCamera()`→`initTouch()`) ให้ apply มีผล (preview กระตุก ~1 วิ, `applyCameraSettings()` ใช้ได้เฉพาะตอน SCCB ถือ bus คือใน `initCamera`)
 - **GRAPH button**: ปุ่มอยู่แถบบน (มุมขวา) ไม่ทับ MENU/PREDICT; ถ้า touch ไม่ทำงานใช้ serial `g`
 - **Graph x-axis**: กราฟ wavelength plot ตาม `pixelToNm()` บนแกนคงที่ 380–700 nm; ถ้า calibration เรียงกลับด้าน (row มาก = nm น้อย) เส้นจะถูกวาดจากขวาไปซ้ายแต่ตำแหน่ง peak/marker ยังตรงกับ nm ในตาราง
 - **Camera row pick (เว็บ)**: y ของภาพ 640x480 = row 0–479 ตรงกับ index ของ spectrum; คลิกเพิ่ม row ตรง ๆ (ไม่ snap) ถ้าคลิกใกล้ peak ที่มีอยู่ ≤1.6 row จะเลือก peak นั้นแทน

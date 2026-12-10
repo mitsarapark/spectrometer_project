@@ -10,9 +10,12 @@
  *
  * initDisplay() already starts Wire on 8/7 for the TCA9554, but
  * esp_camera_init() then claims those pads for its own I2C port. The
- * driver is therefore restarted here before the panel is opened;
- * afterwards the camera is never touched on I2C again (all its registers
- * are written during init), so the two can share the bus.
+ * driver is therefore restarted here before the panel is opened.
+ * Afterwards the SCCB can no longer reach the sensor (its I2C port lost
+ * the pads), so camera register writes are only valid inside
+ * initCamera(); runtime changes go through a camera restart
+ * (restartCameraWithSettings in spectrometer.ino), which re-runs this
+ * function after initCamera() returns the pads to Wire.
  *
  * If the controller does not answer at TOUCH_I2C_ADDR the UI silently
  * falls back to the BOOT button, so a wrong board revision cannot brick
