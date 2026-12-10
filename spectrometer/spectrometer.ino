@@ -393,7 +393,7 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
 </head>
 <body>
 <div class="container">
-<h1>ðŸ”¬ ESP32-S3 Spectrometer</h1>
+<h1>ESP32-S3 Spectrometer</h1>
 <div class="sub">Live Spectrum + Web Camera | <span id="conn">Connecting...</span></div>
 <div class="info">
   <div class="box"><h3>Peak Wavelength</h3><div id="peak">-- nm</div></div>
