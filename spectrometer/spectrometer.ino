@@ -460,7 +460,7 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
   <canvas id="pixelCanvas" width="640" height="280"></canvas>
 </div>
 <div class="cam-box">
-  <h3>ðŸ“· Camera Snapshot</h3>
+  <h3>“· Camera Snapshot</h3>
   <div class="cam-wrap">
     <div class="cam-img-wrap">
       <img id="camImg" src="/capture" alt="Camera">
@@ -548,7 +548,7 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
   <div class="status">Graph x-axis must run blue (380 nm, left) to red (700 nm, right). Flip if the blue end is on the right. Auto detect looks at where the red/blue bands sit in the current frame.</div>
 </div>
 <div class="cam-box" style="margin-top:20px">
-  <h3>ðŸ§ª Dataset</h3>
+  <h3>Dataset</h3>
   <div class="row">
     <label for="concInput">Concentration</label>
     <input id="concInput" type="number" min="0" step="0.01" value="0">
