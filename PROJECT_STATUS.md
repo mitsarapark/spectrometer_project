@@ -55,6 +55,7 @@ Camera (RGB565 VGA 640x480)
 - [x] กราฟเว็บมี overlay ของ calibration: เส้นประต่อ peak (เขียว = กำหนดเส้นแล้ว, เทา = ยังไม่กำหนด, เหลือง = ที่เลือก), สามเหลี่ยมสีเขียวที่จุด cal ที่บันทึกไว้, tooltip row/nm/intensity
 - [x] 2-point wavelength calibration (`CAL_PIXEL_*`, `CAL_NM_*`) เป็น fallback
 - [x] Runtime N-point wavelength calibration: หา peak อัตโนมัติ/กรอกจุดเอง (px→nm) แล้ว fit piecewise-linear ผ่านทุกจุด สูงสุด 8 จุด + NVS
+- [x] Named wavelength profiles: เก็บตาราง calibration ได้ 6 ชุดตั้งชื่อเอง (NVS `calp`) เลือกโหลด/ลบจากเว็บได้ ชุด active sync ทุกการบันทึกและ mirror ลง `cal`/`/calibration.csv` เหมือนเดิม; calibration เดิมก่อนมีฟีเจอร์นี้ migrate เป็นช่อง `Legacy` ให้อัตโนมัติ; แต่ละชุดจำลำดับ row ตอนเซฟไว้จึงโหลดข้าม flip ได้
 - [x] หน้าเว็บ Wavelength calibration (manual) อยู่ **เหนือกราฟ**: **Find peaks** → คลิก peak (มีเลขกำกับบนกราฟ/ในตาราง) → พิมพ์ nm ของเส้นนั้น → Apply; ถ้ามี preset หลอดจะใช้ **Auto match** (matcher affine RANSAC ตัวเดียวกับเมนูบนจอ, preview + RMS + missed + weak) ได้; sensitivity 4 ระดับ (`/cal/peaks?thr=&prom=&minsep=`)
 - [x] เก็บ dataset CSV ลง flash (LittleFS หรือ FFat ตาม partition) ผ่านเว็บ + ดาวน์โหลด/ล้าง
 - [x] ดาวน์โหลดความเข้มแสงราย pixel (`/pixels.csv`: pixel, nm, R, G, B, intensity) + JSON `/pixels` สำหรับกราฟ pixel

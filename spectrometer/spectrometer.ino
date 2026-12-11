@@ -405,6 +405,18 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
   <h3>Wavelength calibration (manual)</h3>
   <div class="status" id="calStatus">Calibration: --</div>
   <div class="row">
+    <label>Profile</label>
+    <select id="calProfileSel"></select>
+    <button id="calProfileLoadBtn">Load profile</button>
+    <button id="calProfileDeleteBtn">Delete profile</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <input id="calProfileName" type="text" maxlength="31" placeholder="profile name" style="width:160px">
+    <button id="calProfileSaveBtn">Save current as profile</button>
+    <label><input id="calProfileOverwrite" type="checkbox"> Overwrite selected</label>
+  </div>
+  <div class="status" id="calProfileStatus">--</div>
+  <div class="row">
     <label>Lamp</label>
     <select id="lampSel"></select>
     <button id="autoMatchBtn">Auto match</button>
@@ -919,6 +931,120 @@ function renderSavedCal(points) {
     });
 }
 
+// ---- Named calibration profiles --------------------------------------
+let calProfiles = [];
+let calActiveProfileId = -1;
+
+function renderCalProfiles(j) {
+    calProfiles = j.profiles || [];
+    calActiveProfileId = (typeof j.active === 'number') ? j.active : -1;
+    const sel = document.getElementById('calProfileSel');
+    const prev = sel.value;
+    sel.innerHTML = '';
+    if (calProfiles.length === 0) {
+        const o = document.createElement('option');
+        o.value = '';
+        o.textContent = '(no saved profiles)';
+        sel.appendChild(o);
+    }
+    calProfiles.forEach(function (p) {
+        const o = document.createElement('option');
+        o.value = String(p.id);
+        o.textContent = p.name + ' (' + p.count + ' pts)' +
+                        (p.id === calActiveProfileId ? ' [active]' : '');
+        sel.appendChild(o);
+    });
+    // Keep the user's selection if still present, else show the active one.
+    let wanted = prev;
+    if (!wanted || !calProfiles.some(function (p) { return String(p.id) === wanted; })) {
+        wanted = calActiveProfileId >= 0 ? String(calActiveProfileId) : '';
+    }
+    if (wanted) sel.value = wanted;
+    const el = document.getElementById('calProfileStatus');
+    el.textContent = calActiveProfileId >= 0
+        ? 'Active profile: ' + (j.activeName || '')
+        : 'No profile active (current table is unsaved or default)';
+    el.style.color = '#00ff88';
+}
+
+async function loadCalProfiles() {
+    try {
+        const r = await fetch('/cal/profiles?t=' + Date.now());
+        const j = await r.json();
+        if (j.ok) renderCalProfiles(j);
+    } catch (e) {
+        document.getElementById('calProfileStatus').textContent = 'profile list unavailable';
+    }
+}
+
+function selectedProfileId() {
+    const v = document.getElementById('calProfileSel').value;
+    return v === '' ? -1 : parseInt(v, 10);
+}
+
+async function saveCalProfile() {
+    const el = document.getElementById('calProfileStatus');
+    const name = document.getElementById('calProfileName').value.trim();
+    const overwrite = document.getElementById('calProfileOverwrite').checked;
+    const id = selectedProfileId();
+    let url = '/cal/profile/save?name=' + encodeURIComponent(name);
+    if (overwrite && id >= 0) url += '&id=' + id;
+    try {
+        const r = await fetch(url);
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.err || 'save failed');
+        renderCalProfiles(j);
+        document.getElementById('calProfileName').value = '';
+        el.textContent = 'Saved profile: ' + (j.activeName || '');
+        update();
+    } catch (e) {
+        el.textContent = 'profile save failed: ' + e.message;
+        el.style.color = '#ff4444';
+    }
+}
+
+async function loadSelectedCalProfile() {
+    const el = document.getElementById('calProfileStatus');
+    const id = selectedProfileId();
+    if (id < 0) { el.textContent = 'no profile selected'; el.style.color = '#ff4444'; return; }
+    try {
+        const r = await fetch('/cal/profile/load?id=' + id);
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.err || 'load failed');
+        renderCalProfiles(j);
+        el.textContent = 'Loaded profile: ' + (j.activeName || '');
+        el.style.color = '#00ff88';
+        update();
+    } catch (e) {
+        el.textContent = 'profile load failed: ' + e.message;
+        el.style.color = '#ff4444';
+    }
+}
+
+async function deleteSelectedCalProfile() {
+    const el = document.getElementById('calProfileStatus');
+    const id = selectedProfileId();
+    if (id < 0) { el.textContent = 'no profile selected'; el.style.color = '#ff4444'; return; }
+    if (!confirm('Delete this saved calibration profile?')) return;
+    try {
+        const r = await fetch('/cal/profile/delete?id=' + id);
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.err || 'delete failed');
+        renderCalProfiles(j);
+        el.textContent = 'Profile deleted' +
+            (j.active < 0 ? ' (current table kept, now unsaved)' : '');
+        el.style.color = '#00ff88';
+        update();
+    } catch (e) {
+        el.textContent = 'profile delete failed: ' + e.message;
+        el.style.color = '#ff4444';
+    }
+}
+
+document.getElementById('calProfileLoadBtn').addEventListener('click', loadSelectedCalProfile);
+document.getElementById('calProfileDeleteBtn').addEventListener('click', deleteSelectedCalProfile);
+document.getElementById('calProfileSaveBtn').addEventListener('click', saveCalProfile);
+
 // ---- Camera controls -------------------------------------------------
 function setCamFields(j) {
     document.getElementById('camExp').value = j.exposure;
@@ -1021,6 +1147,7 @@ async function update() {
         document.getElementById('calStatus').textContent =
             (j.calActive ? ('Calibration: ' + j.calCount + ' measured points')
                          : 'Calibration: not calibrated (fallback)') +
+            (j.profileName ? ' | profile: ' + j.profileName : '') +
             ' | axis ' + j.nmStart.toFixed(0) + '-' + j.nmEnd.toFixed(0) + ' nm';
         const aIn = document.getElementById('axisAInput');
         const bIn = document.getElementById('axisBInput');
@@ -1556,6 +1683,7 @@ async function applyCalibration() {
             j.nmStart.toFixed(0) + '-' + j.nmEnd.toFixed(0) + ' nm';
         el.style.color = '#00ff88';
         update();
+        loadCalProfiles();
     } catch (e) {
         el.textContent = 'calibration rejected: ' + e.message;
         el.style.color = '#ff4444';
@@ -1575,6 +1703,7 @@ async function resetCalibration() {
                          'Pick rows on the camera image to start a manual calibration.';
         el.style.color = '#00ff88';
         update();
+        loadCalProfiles();
     } catch (e) {
         el.textContent = 'reset failed: ' + e.message;
         el.style.color = '#ff4444';
@@ -1609,6 +1738,7 @@ async function addManualPoint() {
             j.nmStart.toFixed(0) + '-' + j.nmEnd.toFixed(0) + ' nm';
         el.style.color = '#00ff88';
         update();
+        loadCalProfiles();
     } catch (e) {
         el.textContent = 'point rejected: ' + e.message;
         el.style.color = '#ff4444';
@@ -1862,6 +1992,7 @@ setInterval(update,500);
 setInterval(updateCam,1000);
 setInterval(updatePixels,1000);
 loadLamps();
+loadCalProfiles();
 loadCamSettings();
 update();
 updatePixels();
@@ -2475,10 +2606,190 @@ static_assert(sizeof(CAL_PX_KEYS) / sizeof(CAL_PX_KEYS[0]) >= CAL_MAX_POINTS,
 static_assert(sizeof(CAL_NM_KEYS) / sizeof(CAL_NM_KEYS[0]) >= CAL_MAX_POINTS,
               "CAL_MAX_POINTS must not exceed the NVS key table (8)");
 
+// ---------------- Named wavelength calibration profiles ----------------
+// Up to 6 named point tables live in NVS namespace "calp". The active
+// profile is always mirrored into namespace "cal" (keys above), so all
+// existing readers (pixelToNm, /calibration.csv) keep working unchanged.
+// Each slot also stores the row-order flag it was saved under; loading a
+// slot saved with the opposite order mirrors its points on the fly, so a
+// spectrum flip never has to rewrite stored profiles.
+#define CAL_PROFILE_COUNT 6
+#define CAL_PROFILE_NAME_MAX 31
+static int  calActiveProfile = -1;
+static char calProfileNames[CAL_PROFILE_COUNT][CAL_PROFILE_NAME_MAX + 1] = {};
+static int  calProfileCounts[CAL_PROFILE_COUNT] = {0};
+
+static void sanitizeCalProfileName(const char *in, char *out, size_t outSize, int slot) {
+    size_t o = 0;
+    if (in != nullptr) {
+        for (size_t i = 0; in[i] != '\0' && o + 1 < outSize; i++) {
+            unsigned char c = (unsigned char)in[i];
+            if (c < 0x20 || c == 0x7f || c == '"' || c == '\\') c = ' ';
+            if (o == 0 && c == ' ') continue;  // trim leading spaces
+            out[o++] = (char)c;
+        }
+    }
+    while (o > 0 && out[o - 1] == ' ') o--;    // trim trailing spaces
+    out[o] = '\0';
+    if (o == 0) snprintf(out, outSize, "Profile %d", slot + 1);
+}
+
+static void calProfileCountKey(char *buf, size_t len, int slot) {
+    snprintf(buf, len, "p%dn", slot);
+}
+static void calProfileInvKey(char *buf, size_t len, int slot) {
+    snprintf(buf, len, "p%div", slot);
+}
+
+static void refreshCalibrationProfileMeta() {
+    Preferences calp;
+    const bool open = calp.begin("calp", true);
+    for (int s = 0; s < CAL_PROFILE_COUNT; s++) {
+        calProfileNames[s][0] = '\0';
+        calProfileCounts[s] = 0;
+        if (!open) continue;
+        char key[16];
+        calProfileCountKey(key, sizeof(key), s);
+        int n = calp.getInt(key, 0);
+        if (n < 2 || n > CAL_MAX_POINTS) continue;
+        snprintf(key, sizeof(key), "p%dname", s);
+        String nm = calp.getString(key, String(""));
+        char clean[CAL_PROFILE_NAME_MAX + 1];
+        sanitizeCalProfileName(nm.c_str(), clean, sizeof(clean), s);
+        strncpy(calProfileNames[s], clean, sizeof(calProfileNames[s]) - 1);
+        calProfileNames[s][sizeof(calProfileNames[s]) - 1] = '\0';
+        calProfileCounts[s] = n;
+    }
+    if (open) calp.end();
+}
+
+static bool calProfileSlotExists(int slot) {
+    return slot >= 0 && slot < CAL_PROFILE_COUNT && calProfileCounts[slot] >= 2;
+}
+
+// Write one slot from the live table.
+static void writeCalibrationProfileSlot(int slot, const char *name) {
+    Preferences calp;
+    if (!calp.begin("calp", false)) return;
+    char key[16];
+    snprintf(key, sizeof(key), "p%dname", slot);
+    calp.putString(key, name);
+    calProfileCountKey(key, sizeof(key), slot);
+    calp.putInt(key, calPointCount);
+    calProfileInvKey(key, sizeof(key), slot);
+    calp.putInt(key, spectrumInvert ? 1 : 0);
+    for (int i = 0; i < calPointCount; i++) {
+        snprintf(key, sizeof(key), "p%dx%d", slot, i);
+        calp.putFloat(key, calPointPx[i]);
+        snprintf(key, sizeof(key), "p%dm%d", slot, i);
+        calp.putFloat(key, calPointNm[i]);
+    }
+    calp.end();
+    strncpy(calProfileNames[slot], name, sizeof(calProfileNames[slot]) - 1);
+    calProfileNames[slot][sizeof(calProfileNames[slot]) - 1] = '\0';
+    calProfileCounts[slot] = calPointCount;
+}
+
+static void persistActiveCalibrationProfile() {
+    Preferences calp;
+    if (!calp.begin("calp", false)) return;
+    calp.putInt("act", calActiveProfile);
+    calp.putInt("init", 1);
+    calp.end();
+}
+
+// Keep the active slot in sync with the live table (points only; the name
+// was fixed when the profile was saved/loaded).
+static void syncActiveCalibrationProfile() {
+    if (!calProfileSlotExists(calActiveProfile)) return;
+    if (calPointCount < 2) return;
+    char name[CAL_PROFILE_NAME_MAX + 1];
+    sanitizeCalProfileName(calProfileNames[calActiveProfile], name, sizeof(name), calActiveProfile);
+    writeCalibrationProfileSlot(calActiveProfile, name);
+}
+
+static bool readCalibrationProfile(int slot, char *nameOut, size_t nameLen,
+                                   float *px, float *nm, int &n, bool &inv) {
+    if (slot < 0 || slot >= CAL_PROFILE_COUNT) return false;
+    Preferences calp;
+    if (!calp.begin("calp", true)) return false;
+    char key[16];
+    calProfileCountKey(key, sizeof(key), slot);
+    n = calp.getInt(key, 0);
+    if (n < 2 || n > CAL_MAX_POINTS) { calp.end(); return false; }
+    snprintf(key, sizeof(key), "p%dname", slot);
+    String stored = calp.getString(key, String(""));
+    sanitizeCalProfileName(stored.c_str(), nameOut, nameLen, slot);
+    calProfileInvKey(key, sizeof(key), slot);
+    inv = calp.getInt(key, 0) != 0;
+    for (int i = 0; i < n; i++) {
+        snprintf(key, sizeof(key), "p%dx%d", slot, i);
+        px[i] = calp.getFloat(key, 0.0f);
+        snprintf(key, sizeof(key), "p%dm%d", slot, i);
+        nm[i] = calp.getFloat(key, 0.0f);
+    }
+    calp.end();
+    return true;
+}
+
+// Mirror points when the row order changed since the slot was saved.
+static void flipCalPointArrays(float *px, float *nm, int n) {
+    for (int i = 0; i < n; i++) px[i] = (float)(SPECTRUM_LEN - 1) - px[i];
+    for (int i = 0, j = n - 1; i < j; i++, j--) {
+        float t = px[i]; px[i] = px[j]; px[j] = t;
+        t = nm[i]; nm[i] = nm[j]; nm[j] = t;
+    }
+}
+
+// Load profile metadata, and migrate a legacy single calibration (the
+// "cal" namespace written by older firmware) into slot 0 named "Legacy".
+void loadCalibrationProfiles() {
+    refreshCalibrationProfileMeta();
+    Preferences calp;
+    bool initialized = false;
+    int storedActive = -1;
+    if (calp.begin("calp", true)) {
+        initialized = calp.isKey("init");
+        storedActive = calp.getInt("act", -1);
+        calp.end();
+    }
+    if (!initialized) {
+        if (wavelengthCalibrationActive()) {
+            writeCalibrationProfileSlot(0, "Legacy");
+            calActiveProfile = 0;
+            Serial.printf("Migrated existing wavelength calibration to profile '%s'\n",
+                          calProfileNames[0]);
+        } else {
+            calActiveProfile = -1;
+        }
+        persistActiveCalibrationProfile();
+    } else {
+        calActiveProfile = calProfileSlotExists(storedActive) ? storedActive : -1;
+    }
+    refreshCalibrationProfileMeta();
+    if (calActiveProfile >= 0) {
+        Serial.printf("Wavelength profile active: '%s' (%d points)\n",
+                      calProfileNames[calActiveProfile],
+                      calProfileCounts[calActiveProfile]);
+    }
+}
+
+static String jsonEscapeCalName(const char *s) {
+    String out;
+    for (size_t i = 0; s[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') { out += '\\'; out += (char)c; }
+        else if (c < 0x20) out += ' ';
+        else out += (char)c;
+    }
+    return out;
+}
+
 void loadWavelengthCalibration() {
     Preferences calPrefs;
     if (calPrefs.begin("cal", true)) {
         int n = calPrefs.getInt("n", 0);
+        int pid = calPrefs.getInt("pid", -1);
         if (n > CAL_MAX_POINTS) n = CAL_MAX_POINTS;
         if (n > 0) {
             float px[CAL_MAX_POINTS], nm[CAL_MAX_POINTS];
@@ -2487,11 +2798,13 @@ void loadWavelengthCalibration() {
                 nm[i] = calPrefs.getFloat(CAL_NM_KEYS[i], 0.0f);
             }
             if (setWavelengthCalibration(px, nm, n)) {
+                calActiveProfile = pid;  // validated against profiles in loadCalibrationProfiles()
                 Serial.printf("Wavelength calibration loaded: %d points, %.1f-%.1f nm\n",
                               calPointCount, pixelToNm(0.0f),
                               pixelToNm((float)(SPECTRUM_LEN - 1)));
             } else {
                 clearWavelengthCalibration();
+                calActiveProfile = -1;
                 Serial.println("Wavelength calibration in NVS invalid - using default");
             }
         }
@@ -2507,11 +2820,22 @@ void saveWavelengthCalibration() {
     Preferences calPrefs;
     calPrefs.begin("cal", false);
     calPrefs.putInt("n", calPointCount);
+    const int pid = (calPointCount >= 2) ? calActiveProfile : -1;
+    calPrefs.putInt("pid", pid);
     for (int i = 0; i < calPointCount; i++) {
         calPrefs.putFloat(CAL_PX_KEYS[i], calPointPx[i]);
         calPrefs.putFloat(CAL_NM_KEYS[i], calPointNm[i]);
     }
     calPrefs.end();
+
+    // Keep the active named profile in sync; an empty (reset) table
+    // detaches from its profile without deleting the stored points.
+    if (calPointCount >= 2) {
+        syncActiveCalibrationProfile();
+    } else {
+        calActiveProfile = -1;
+        persistActiveCalibrationProfile();
+    }
 
     // Mirror the pixel-peak -> wavelength table to flash so it can be
     // downloaded later as /calibration.csv (datasetFS is null when no
@@ -2627,6 +2951,11 @@ static void sendCalibrationJson(bool ok, const char *err) {
         out += "]";
     }
     out += "]";
+    out += ",\"profileId\":";
+    out += String(calActiveProfile);
+    out += ",\"profileName\":\"";
+    out += (calActiveProfile >= 0 && calActiveProfile < CAL_PROFILE_COUNT)
+               ? jsonEscapeCalName(calProfileNames[calActiveProfile]) : String("");
     if (err != nullptr) {
         out += ",\"err\":\"";
         out += err;
@@ -2941,6 +3270,161 @@ void handleCalUncalibrate() {
     sendCalibrationJson(true, nullptr);
 }
 
+// ---------------- Named calibration profiles (web) ----------------
+static void sendCalibrationProfilesJson(bool ok, const char *err) {
+    refreshCalibrationProfileMeta();
+    String out = "{\"ok\":";
+    out += ok ? "true" : "false";
+    out += ",\"active\":";
+    out += String(calActiveProfile);
+    out += ",\"activeName\":\"";
+    out += (calActiveProfile >= 0 && calActiveProfile < CAL_PROFILE_COUNT)
+               ? jsonEscapeCalName(calProfileNames[calActiveProfile]) : String("");
+    out += "\",\"profiles\":[";
+    for (int s = 0; s < CAL_PROFILE_COUNT; s++) {
+        if (calProfileCounts[s] < 2) continue;
+        if (out.endsWith("[") == false && out.endsWith(",") == false && s > 0) out += ",";
+        out += "{\"id\":";
+        out += String(s);
+        out += ",\"name\":\"";
+        out += jsonEscapeCalName(calProfileNames[s]);
+        out += "\",\"count\":";
+        out += String(calProfileCounts[s]);
+        out += "}";
+    }
+    out += "]";
+    if (err != nullptr) {
+        out += ",\"err\":\"";
+        out += err;
+        out += "\"";
+    }
+    out += "}";
+    server.send(ok ? 200 : 400, "application/json", out);
+}
+
+void handleCalProfiles() {
+    sendCalibrationProfilesJson(true, nullptr);
+}
+
+// Save the live table as a profile. ?name=<text> gives the name (blank =
+// keep the existing name when overwriting, else "Profile N"); ?id=N
+// overwrites that slot, otherwise the first free slot is used.
+void handleCalProfileSave() {
+    if (!wavelengthCalibrationActive()) {
+        sendCalibrationProfilesJson(false, "no active calibration to save");
+        return;
+    }
+    refreshCalibrationProfileMeta();
+    int slot = -1;
+    if (server.hasArg("id")) {
+        slot = server.arg("id").toInt();
+        if (slot < 0 || slot >= CAL_PROFILE_COUNT) {
+            sendCalibrationProfilesJson(false, "invalid profile id");
+            return;
+        }
+    } else {
+        for (int s = 0; s < CAL_PROFILE_COUNT; s++) {
+            if (calProfileCounts[s] < 2) { slot = s; break; }
+        }
+        if (slot < 0) {
+            sendCalibrationProfilesJson(false, "profile slots full (6) - delete one first");
+            return;
+        }
+    }
+    char name[CAL_PROFILE_NAME_MAX + 1];
+    if (server.hasArg("name")) {
+        sanitizeCalProfileName(server.arg("name").c_str(), name, sizeof(name), slot);
+        // sanitize() substitutes a default for blank input; keep the old
+        // name when overwriting a slot with a blank name.
+        if (server.arg("name").length() == 0 && calProfileSlotExists(slot)) {
+            strncpy(name, calProfileNames[slot], sizeof(name) - 1);
+            name[sizeof(name) - 1] = '\0';
+        }
+    } else if (calProfileSlotExists(slot)) {
+        strncpy(name, calProfileNames[slot], sizeof(name) - 1);
+        name[sizeof(name) - 1] = '\0';
+    } else {
+        sanitizeCalProfileName("", name, sizeof(name), slot);
+    }
+    writeCalibrationProfileSlot(slot, name);
+    calActiveProfile = slot;
+    persistActiveCalibrationProfile();
+    saveWavelengthCalibration();  // mirrors to "cal" + /calibration.csv, re-syncs slot
+    Serial.printf("Calibration profile saved: id=%d name='%s' (%d points)\n",
+                  slot, calProfileNames[slot], calPointCount);
+    sendCalibrationProfilesJson(true, nullptr);
+}
+
+void handleCalProfileLoad() {
+    if (!server.hasArg("id")) {
+        sendCalibrationProfilesJson(false, "missing id");
+        return;
+    }
+    const int slot = server.arg("id").toInt();
+    char name[CAL_PROFILE_NAME_MAX + 1];
+    float px[CAL_MAX_POINTS], nm[CAL_MAX_POINTS];
+    int n = 0;
+    bool inv = false;
+    if (!readCalibrationProfile(slot, name, sizeof(name), px, nm, n, inv)) {
+        sendCalibrationProfilesJson(false, "profile not found");
+        return;
+    }
+    // Saved under the opposite row order: mirror back to the current one.
+    if (inv != spectrumInvert) flipCalPointArrays(px, nm, n);
+    if (!setWavelengthCalibration(px, nm, n)) {
+        sendCalibrationProfilesJson(false, "profile table invalid");
+        return;
+    }
+    calActiveProfile = slot;
+    persistActiveCalibrationProfile();
+    saveWavelengthCalibration();
+    refreshCalibrationProfileMeta();
+    Serial.printf("Calibration profile loaded: id=%d name='%s' (%d points)\n",
+                  slot, calProfileNames[slot], calPointCount);
+    sendCalibrationProfilesJson(true, nullptr);
+}
+
+// Deleting the active profile only detaches it; the live table stays
+// active (unsaved) so nothing on screen changes unexpectedly.
+void handleCalProfileDelete() {
+    if (!server.hasArg("id")) {
+        sendCalibrationProfilesJson(false, "missing id");
+        return;
+    }
+    const int slot = server.arg("id").toInt();
+    refreshCalibrationProfileMeta();
+    if (!calProfileSlotExists(slot)) {
+        sendCalibrationProfilesJson(false, "profile not found");
+        return;
+    }
+    Preferences calp;
+    if (calp.begin("calp", false)) {
+        char key[16];
+        snprintf(key, sizeof(key), "p%dname", slot);
+        calp.remove(key);
+        calProfileCountKey(key, sizeof(key), slot);
+        calp.remove(key);
+        calProfileInvKey(key, sizeof(key), slot);
+        calp.remove(key);
+        for (int i = 0; i < CAL_MAX_POINTS; i++) {
+            snprintf(key, sizeof(key), "p%dx%d", slot, i);
+            calp.remove(key);
+            snprintf(key, sizeof(key), "p%dm%d", slot, i);
+            calp.remove(key);
+        }
+        calp.end();
+    }
+    calProfileNames[slot][0] = '\0';
+    calProfileCounts[slot] = 0;
+    if (calActiveProfile == slot) {
+        calActiveProfile = -1;
+        persistActiveCalibrationProfile();
+        saveWavelengthCalibration();  // updates pid=-1 in the "cal" mirror
+    }
+    Serial.printf("Calibration profile deleted: id=%d\n", slot);
+    sendCalibrationProfilesJson(true, nullptr);
+}
+
 // Download the saved calibration table: one row per measured pixel peak
 // and its assigned wavelength. The same table is mirrored to flash as
 // /calibration.csv whenever the calibration is saved.
@@ -3187,6 +3671,7 @@ void setup() {
     resetTemporalBuffer();
     loadAxisCalibration();
     loadWavelengthCalibration();
+    loadCalibrationProfiles();
 #if !SPECTRUM_AUTO_ORIENT
     // No runtime detection: keep the compile-time/NVS order as final.
     spectrumInvertKnown = true;
@@ -3244,6 +3729,10 @@ void setup() {
     server.on("/cal/set", HTTP_GET, handleCalSet);
     server.on("/cal/reset", HTTP_GET, handleCalReset);
     server.on("/cal/uncalibrate", HTTP_GET, handleCalUncalibrate);
+    server.on("/cal/profiles", HTTP_GET, handleCalProfiles);
+    server.on("/cal/profile/save", HTTP_GET, handleCalProfileSave);
+    server.on("/cal/profile/load", HTTP_GET, handleCalProfileLoad);
+    server.on("/cal/profile/delete", HTTP_GET, handleCalProfileDelete);
     server.on("/calibration.csv", HTTP_GET, handleCalibrationCsv);
     server.on("/cal/peaks.csv", HTTP_GET, handleCalPeaksCsv);
     server.on("/pixels", HTTP_GET, handlePixels);

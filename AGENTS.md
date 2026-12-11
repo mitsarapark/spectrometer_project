@@ -265,6 +265,10 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | `/cal/set?points=<px>:<nm>,...` | บันทึก 2-8 จุด (sort ตาม px; nm ไม่จำกัด 380-700 และไม่ต้องเรียงขึ้น; แถวซ้ำถูกตัด) |
 | `/cal/reset` | ล้าง calibration กลับไปใช้ `CAL_*` |
 | `/cal/uncalibrate` | ล้างจุด calibration + ลบ `/calibration.csv` (สถานะ uncalibrated; fallback 380–700) |
+| `/cal/profiles` | รายการ named wavelength profiles (สูงสุด 6 ชุด ใน NVS `calp`): `{"active","activeName","profiles":[{"id","name","count"}]}` |
+| `/cal/profile/save?name=<text>&id=N` | บันทึกตารางปัจจุบันเป็น profile (ไม่ใส่ `id` = ช่องว่างแรก; ชื่อว่าง = ชื่อเดิม/สำรอง `Profile N`); ชุดที่ active จะ sync อัตโนมัติทุกครั้งที่ calibration ถูกบันทึก |
+| `/cal/profile/load?id=N` | โหลด profile มาใช้ (mirror จุดให้ตรงลำดับ row ปัจจุบันถ้าเซฟมาตอน order ตรงข้าม) |
+| `/cal/profile/delete?id=N` | ลบ profile (ถ้าเป็นชุด active จะแค่ detach — ตารางปัจจุบันยังอยู่แบบ unsaved) |
 | `/calibration.csv` | ดาวน์โหลดตาราง calibration ที่บันทึกไว้ (`pixel,wavelength_nm`; mirror ลง flash เป็น `/calibration.csv`) |
 | `/cal/peaks.csv` | ดาวน์โหลด peak ที่ตรวจได้ (`pixel,wavelength_nm,intensity,prominence`; รับ `thr`,`prom`,`minsep`,`max`) |
 | `/pixels` | JSON ความเข้มรวมราย pixel ครบ `SPECTRUM_LEN` (480) + `peakPx`,`peakNm`,`scale` (255) สำหรับกราฟ pixel |
@@ -392,6 +396,7 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 - **ปุ่มจริงยังไม่ผูก**: BOOT อาจเสีย, ต้องตั้ง `DARKFRAME_BUTTON_PIN`/`CAL_BUTTON_PIN` ให้ตรง
 - **Camera settings**: เก็บค่าดิบใน NVS namespace `cam` โดยไม่มีลิมิต (เว็บ/เมนูจอพิมพ์เกินช่วงได้) — clamp เกิดเฉพาะใน `applyCameraSettings()` ตอนลงเซนเซอร์ (gain 0–64, brightness/contrast/sharpness −3..3, denoise 0–8, saturation **0..4 ตอน apply** เพราะค่าลบทำให้ ISP ผสม R/G/B แม้ NVS จะเก็บลบได้) และ log ค่า raw→applied ไว้ใน Serial; ค่าที่เห็นบนเว็บจึงอาจไม่เท่าค่าจริงในเซนเซอร์ถ้าเกินช่วง — เปลี่ยน exposure/gain/brightness แล้วต้องประเมิน/เก็บ dataset ใหม่ถ้าจะเทรนโมเดล
 - **Camera apply = restart**: หลัง `initTouch()` ขา 8/7 เป็นของ Arduino Wire (I2C0) ส่วน SCCB อยู่ I2C1 → เขียน register กล้องตรง ๆ จะ timeout ~1 วิ/setter และเว็บค้าง (loop task เดียวกัน) ดังนั้น `/cam/set`, `/cam/reset` และเมนู CAMERA แค่บันทึก NVS + ตั้ง `camApplyPending`; `loop()` เรียก `restartCameraWithSettings()` (deinit→`initCamera()`→`initTouch()`) ให้ apply มีผล (preview กระตุก ~1 วิ, `applyCameraSettings()` ใช้ได้เฉพาะตอน SCCB ถือ bus คือใน `initCamera`)
+- **Wavelength profiles**: ตารางหลายชุดอยู่ใน NVS `calp` (6 ช่อง ตั้งชื่อได้) ส่วน `cal` ยังเป็น mirror ของชุด active เท่านั้น — `saveWavelengthCalibration()` จะ sync ช่อง active ให้ทุกครั้งที่บันทึก (ทุกทาง: เว็บ/เมนูหลอด/flip) และ detach เป็น `pid=-1` เมื่อ reset/uncalibrate โดย **ไม่ลบ profile ที่เก็บไว้**; แต่ละช่องจำ `inv` ตอนเซฟ โหลดข้ามการ flip จะ mirror จุดให้เอง (อย่าไป flip ข้อมูลใน NVS ทุกช่องซ้ำ)
 - **GRAPH button**: ปุ่มอยู่แถบบน (มุมขวา) ไม่ทับ MENU/PREDICT; ถ้า touch ไม่ทำงานใช้ serial `g`
 - **Graph x-axis**: กราฟ wavelength plot ตาม `pixelToNm()` บนแกนคงที่ 380–700 nm; ถ้า calibration เรียงกลับด้าน (row มาก = nm น้อย) เส้นจะถูกวาดจากขวาไปซ้ายแต่ตำแหน่ง peak/marker ยังตรงกับ nm ในตาราง
 - **Camera row pick (เว็บ)**: y ของภาพ 640x480 = row 0–479 ตรงกับ index ของ spectrum; คลิกเพิ่ม row ตรง ๆ (ไม่ snap) ถ้าคลิกใกล้ peak ที่มีอยู่ ≤1.6 row จะเลือก peak นั้นแทน
