@@ -271,7 +271,7 @@ Lamp preset / Calibrate wavelength / Back. `menuOpen=true` แล้ว loop จ
 | `/pixels.csv` | ดาวน์โหลด snapshot ราย pixel (`pixel,wavelength_nm,r,g,b,intensity`) |
 | `/spectrum.csv` | ดาวน์โหลด spectrum อย่างเดียว (`wavelength_nm,intensity`, ไม่มี concentration); `?points=N` เลือกจำนวนแถว (ค่าเริ่มต้น 480) |
 | `/cam` | JSON ค่าตั้งกล้องปัจจุบัน (`exposure`,`gain`,`brightness`,`contrast`,`saturation`,`sharpness`,`denoise`,`hmirror`,`vflip`); `?download=1` ดาวน์โหลดเป็น `camera_settings.json` |
-| `/cam/set?exposure=&gain=&...` | ปรับค่ากล้อง (clamp ตามช่วง sensor, saturation ≥0), apply + เก็บ NVS `cam` |
+| `/cam/set?exposure=&gain=&...` | ปรับค่ากล้อง (เก็บค่าดิบ ไม่ clamp ใน UI/NVS; clamp เฉพาะตอน apply ลงเซนเซอร์), apply + เก็บ NVS `cam` |
 | `/cam/reset` | กลับค่า default (`MANUAL_EXPOSURE`/`MANUAL_GAIN`, sat 0, sharp -2) |
 | `/ping` | `pong` (ทดสอบเร็ว) |
 
@@ -390,7 +390,7 @@ Serial commands: c=axis calibrate (locks), d=dark frame, p=predict, a=auto align
 
 - **Touch**: แก้เป็น bus **8/7 + BSP** แล้ว (เดิม 21/22 ผิด) — ถ้ายังไม่ขึ้นให้ดู log `Touch 0x3B:` ตอนบูต และ fallback ไป BOOT
 - **ปุ่มจริงยังไม่ผูก**: BOOT อาจเสีย, ต้องตั้ง `DARKFRAME_BUTTON_PIN`/`CAL_BUTTON_PIN` ให้ตรง
-- **Camera settings**: เก็บใน NVS namespace `cam`; saturation ถูก clamp 0..2 (ค่าลบทำให้ ISP ผสม R/G/B) — เปลี่ยน exposure/gain/brightness แล้วต้องประเมิน/เก็บ dataset ใหม่ถ้าจะเทรนโมเดล
+- **Camera settings**: เก็บค่าดิบใน NVS namespace `cam` โดยไม่มีลิมิต (เว็บ/เมนูจอพิมพ์เกินช่วงได้) — clamp เกิดเฉพาะใน `applyCameraSettings()` ตอนลงเซนเซอร์ (gain 0–64, brightness/contrast/sharpness −3..3, denoise 0–8, saturation **0..4 ตอน apply** เพราะค่าลบทำให้ ISP ผสม R/G/B แม้ NVS จะเก็บลบได้) และ log ค่า raw→applied ไว้ใน Serial; ค่าที่เห็นบนเว็บจึงอาจไม่เท่าค่าจริงในเซนเซอร์ถ้าเกินช่วง — เปลี่ยน exposure/gain/brightness แล้วต้องประเมิน/เก็บ dataset ใหม่ถ้าจะเทรนโมเดล
 - **Camera apply = restart**: หลัง `initTouch()` ขา 8/7 เป็นของ Arduino Wire (I2C0) ส่วน SCCB อยู่ I2C1 → เขียน register กล้องตรง ๆ จะ timeout ~1 วิ/setter และเว็บค้าง (loop task เดียวกัน) ดังนั้น `/cam/set`, `/cam/reset` และเมนู CAMERA แค่บันทึก NVS + ตั้ง `camApplyPending`; `loop()` เรียก `restartCameraWithSettings()` (deinit→`initCamera()`→`initTouch()`) ให้ apply มีผล (preview กระตุก ~1 วิ, `applyCameraSettings()` ใช้ได้เฉพาะตอน SCCB ถือ bus คือใน `initCamera`)
 - **GRAPH button**: ปุ่มอยู่แถบบน (มุมขวา) ไม่ทับ MENU/PREDICT; ถ้า touch ไม่ทำงานใช้ serial `g`
 - **Graph x-axis**: กราฟ wavelength plot ตาม `pixelToNm()` บนแกนคงที่ 380–700 nm; ถ้า calibration เรียงกลับด้าน (row มาก = nm น้อย) เส้นจะถูกวาดจากขวาไปซ้ายแต่ตำแหน่ง peak/marker ยังตรงกับ nm ในตาราง

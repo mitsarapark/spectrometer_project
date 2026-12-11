@@ -468,23 +468,23 @@ h1 { color: #00d4ff; margin-bottom: 8px; }
   <h3>Camera controls</h3>
   <div class="row">
     <label>Exposure</label>
-    <input id="camExp" type="number" min="0" max="1200" step="10" style="width:90px">
+    <input id="camExp" type="number" step="10" style="width:90px">
     <label>Gain</label>
-    <input id="camGain" type="number" min="0" max="30" step="1" style="width:70px">
+    <input id="camGain" type="number" step="1" style="width:70px">
   </div>
   <div class="row" style="margin-top:8px">
     <label>Brightness</label>
-    <input id="camBri" type="number" min="-2" max="2" step="1" style="width:70px">
+    <input id="camBri" type="number" step="1" style="width:70px">
     <label>Contrast</label>
-    <input id="camCon" type="number" min="-2" max="2" step="1" style="width:70px">
+    <input id="camCon" type="number" step="1" style="width:70px">
     <label>Saturation</label>
-    <input id="camSat" type="number" min="0" max="2" step="1" style="width:70px">
+    <input id="camSat" type="number" step="1" style="width:70px">
   </div>
   <div class="row" style="margin-top:8px">
     <label>Sharpness</label>
-    <input id="camSha" type="number" min="-2" max="2" step="1" style="width:70px">
+    <input id="camSha" type="number" step="1" style="width:70px">
     <label>Denoise</label>
-    <input id="camDen" type="number" min="0" max="6" step="1" style="width:70px">
+    <input id="camDen" type="number" step="1" style="width:70px">
     <label><input id="camHm" type="checkbox"> Mirror</label>
     <label><input id="camVf" type="checkbox"> V-flip</label>
   </div>
@@ -1878,18 +1878,20 @@ static int clampInt(int v, int lo, int hi) {
 
 // Load the last camera settings from NVS (called before initCamera so the
 // sensor starts with the user's values instead of the compile-time ones).
+// Values are stored raw (no limits); applyCameraSettings() clamps to the
+// ranges the sensor driver accepts.
 void loadCameraSettings() {
     camPrefs.begin("cam", true);
     if (camPrefs.isKey("exp")) {
-        camSettings.exposure   = clampInt(camPrefs.getInt("exp",  MANUAL_EXPOSURE), 0, 1200);
-        camSettings.gain       = clampInt(camPrefs.getInt("gain", MANUAL_GAIN), 0, 30);
-        camSettings.brightness = clampInt(camPrefs.getInt("bri",  0), -2, 2);
-        camSettings.contrast   = clampInt(camPrefs.getInt("con",  0), -2, 2);
-        camSettings.saturation = clampInt(camPrefs.getInt("sat",  0), 0, 2);
-        camSettings.sharpness  = clampInt(camPrefs.getInt("sha", -2), -2, 2);
-        camSettings.denoise    = clampInt(camPrefs.getInt("den",  0), 0, 6);
-        camSettings.hmirror    = clampInt(camPrefs.getInt("hm",   0), 0, 1);
-        camSettings.vflip      = clampInt(camPrefs.getInt("vf",   0), 0, 1);
+        camSettings.exposure   = camPrefs.getInt("exp",  MANUAL_EXPOSURE);
+        camSettings.gain       = camPrefs.getInt("gain", MANUAL_GAIN);
+        camSettings.brightness = camPrefs.getInt("bri",  0);
+        camSettings.contrast   = camPrefs.getInt("con",  0);
+        camSettings.saturation = camPrefs.getInt("sat",  0);
+        camSettings.sharpness  = camPrefs.getInt("sha", -2);
+        camSettings.denoise    = camPrefs.getInt("den",  0);
+        camSettings.hmirror    = camPrefs.getInt("hm",   0);
+        camSettings.vflip      = camPrefs.getInt("vf",   0);
     }
     camPrefs.end();
 }
@@ -1913,24 +1915,30 @@ void saveCameraSettings() {
 // channels together (see the note in initCamera).
 // Only valid while the SCCB owns pads 8/7 (i.e. inside initCamera, before
 // initTouch); returns false if any setter reports a bus error.
+// Stored values are unlimited; they are clamped here to what the sensor
+// driver accepts (the raw value stays in NVS/UI, the clamp is logged).
 bool applyCameraSettings() {
     sensor_t *s = esp_camera_sensor_get();
     if (s == NULL) return false;
 
-    struct Setter { const char *name; int (*fn)(sensor_t *, int); int value; };
+    struct Setter { const char *name; int (*fn)(sensor_t *, int); int raw; int value; };
     const Setter setters[] = {
-        {"brightness", s->set_brightness, camSettings.brightness},
-        {"contrast",   s->set_contrast,   camSettings.contrast},
-        {"saturation", s->set_saturation, camSettings.saturation},
-        {"sharpness",  s->set_sharpness,  camSettings.sharpness},
-        {"denoise",    s->set_denoise,    camSettings.denoise},
-        {"aec_value",  s->set_aec_value,  camSettings.exposure},
-        {"agc_gain",   s->set_agc_gain,   camSettings.gain},
-        {"hmirror",    s->set_hmirror,    camSettings.hmirror},
-        {"vflip",      s->set_vflip,      camSettings.vflip},
+        {"brightness", s->set_brightness, camSettings.brightness, clampInt(camSettings.brightness, -3, 3)},
+        {"contrast",   s->set_contrast,   camSettings.contrast,   clampInt(camSettings.contrast, -3, 3)},
+        {"saturation", s->set_saturation, camSettings.saturation, clampInt(camSettings.saturation, 0, 4)},
+        {"sharpness",  s->set_sharpness,  camSettings.sharpness,  clampInt(camSettings.sharpness, -3, 3)},
+        {"denoise",    s->set_denoise,    camSettings.denoise,    clampInt(camSettings.denoise, 0, 8)},
+        {"aec_value",  s->set_aec_value,  camSettings.exposure,   camSettings.exposure < 0 ? 0 : camSettings.exposure},
+        {"agc_gain",   s->set_agc_gain,   camSettings.gain,       clampInt(camSettings.gain, 0, 64)},
+        {"hmirror",    s->set_hmirror,    camSettings.hmirror,    clampInt(camSettings.hmirror, 0, 1)},
+        {"vflip",      s->set_vflip,      camSettings.vflip,      clampInt(camSettings.vflip, 0, 1)},
     };
     bool ok = true;
     for (const Setter &st : setters) {
+        if (st.value != st.raw) {
+            Serial.printf("Camera setting clamped at apply: %s raw=%d applied=%d\n",
+                          st.name, st.raw, st.value);
+        }
         if (st.fn(s, st.value) < 0) {
             Serial.printf("Camera setter failed: %s=%d\n", st.name, st.value);
             ok = false;
@@ -2212,37 +2220,37 @@ void handleCamGet() {
 
 // /cam/set?exposure=300&gain=0&brightness=0&contrast=0&saturation=0
 //          &sharpness=-2&denoise=0&hmirror=0&vflip=0
-// Only the supplied arguments change. Values are clamped to the sensor
-// ranges and persisted immediately (the web panel applies on button press,
-// not on every slider move).
+// Only the supplied arguments change. Values are stored as given (no
+// limits in the UI/NVS layer; applyCameraSettings clamps to the sensor
+// driver ranges) and persisted immediately (the web panel applies on
+// button press, not on every slider move).
 void handleCamSet() {
     if (server.hasArg("exposure")) {
-        camSettings.exposure = clampInt(server.arg("exposure").toInt(), 0, 1200);
+        camSettings.exposure = server.arg("exposure").toInt();
     }
     if (server.hasArg("gain")) {
-        camSettings.gain = clampInt(server.arg("gain").toInt(), 0, 30);
+        camSettings.gain = server.arg("gain").toInt();
     }
     if (server.hasArg("brightness")) {
-        camSettings.brightness = clampInt(server.arg("brightness").toInt(), -2, 2);
+        camSettings.brightness = server.arg("brightness").toInt();
     }
     if (server.hasArg("contrast")) {
-        camSettings.contrast = clampInt(server.arg("contrast").toInt(), -2, 2);
+        camSettings.contrast = server.arg("contrast").toInt();
     }
     if (server.hasArg("saturation")) {
-        // Keep >= 0: negative values mix R/G/B in the ISP.
-        camSettings.saturation = clampInt(server.arg("saturation").toInt(), 0, 2);
+        camSettings.saturation = server.arg("saturation").toInt();
     }
     if (server.hasArg("sharpness")) {
-        camSettings.sharpness = clampInt(server.arg("sharpness").toInt(), -2, 2);
+        camSettings.sharpness = server.arg("sharpness").toInt();
     }
     if (server.hasArg("denoise")) {
-        camSettings.denoise = clampInt(server.arg("denoise").toInt(), 0, 6);
+        camSettings.denoise = server.arg("denoise").toInt();
     }
     if (server.hasArg("hmirror")) {
-        camSettings.hmirror = clampInt(server.arg("hmirror").toInt(), 0, 1);
+        camSettings.hmirror = server.arg("hmirror").toInt();
     }
     if (server.hasArg("vflip")) {
-        camSettings.vflip = clampInt(server.arg("vflip").toInt(), 0, 1);
+        camSettings.vflip = server.arg("vflip").toInt();
     }
 
     // Do NOT write sensor registers here: initTouch() owns pads 8/7 now, so
@@ -3682,16 +3690,16 @@ static void runMenuAction(int row) {
     if (menuPage == 1) {
         switch (row) {
             case 0:
-                camSettings.exposure = clampInt(camSettings.exposure - 50, 0, 1200);
+                camSettings.exposure -= 50;
                 break;
             case 1:
-                camSettings.exposure = clampInt(camSettings.exposure + 50, 0, 1200);
+                camSettings.exposure += 50;
                 break;
             case 2:
-                camSettings.gain = clampInt(camSettings.gain - 2, 0, 30);
+                camSettings.gain -= 2;
                 break;
             case 3:
-                camSettings.gain = clampInt(camSettings.gain + 2, 0, 30);
+                camSettings.gain += 2;
                 break;
             case 4:
                 cycleInt(camSettings.brightness, -2, 2);
